@@ -12,7 +12,7 @@ import {
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  initialMode?: 'login' | 'register' | 'reset';
+  initialMode?: 'login' | 'reset';
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -20,16 +20,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   initialMode = 'login'
 }) => {
-  const [mode, setMode] = useState<'login' | 'register' | 'reset' | 'setup-admin'>(initialMode);
-  const { login, register, resetPassword, bootstrapAdmin, checkAdminNeedsSetup } = useAuth();
+  const [mode, setMode] = useState<'login' | 'reset' | 'setup-admin'>(initialMode);
+  const { login, resetPassword, bootstrapAdmin, checkAdminNeedsSetup } = useAuth();
 
   // Form states
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [gender, setGender] = useState<'ذكر' | 'أنثى'>('ذكر');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,27 +86,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         } else {
           setError(res.message);
         }
-      } else if (mode === 'register') {
-        if (password !== confirmPassword) {
-          setError('كلمتا المرور غير متطابقتين');
-          setLoading(false);
-          return;
-        }
-        const res = await register({
-          firstName,
-          lastName,
-          gender,
-          email,
-          password
-        });
-        if (res.success) {
-          setSuccess(res.message || 'تم إنشاء الحساب بنجاح!');
-          setTimeout(() => {
-            onClose();
-          }, 1400);
-        } else {
-          setError(res.message);
-        }
       } else if (mode === 'reset') {
         const res = await resetPassword(email);
         setSuccess(res.message || 'تم إرسال طلب استرجاع كلمة المرور بنجاح');
@@ -131,7 +107,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="absolute top-5 left-5 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="absolute top-5 left-5 p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -143,7 +119,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
           <h3 className="text-xl font-bold text-slate-900 dark:text-white">
             {mode === 'login' && 'تسجيل الدخول إلى المنصة'}
-            {mode === 'register' && 'إنشاء حساب طالب باحث جديد'}
             {mode === 'reset' && 'استرجاع كلمة المرور'}
             {mode === 'setup-admin' && 'إعداد كلمة المرور التأسيسية للمشرف'}
           </h3>
@@ -175,7 +150,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
             <div className="space-y-1.5">
               <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                {mode === 'login' ? 'تم تسجيل الدخول بنجاح!' : mode === 'setup-admin' ? 'تم تفعيل حساب المشرف!' : mode === 'register' ? 'تم إنشاء الحساب بنجاح!' : 'تم إرسال الطلب!'}
+                {mode === 'login' ? 'تم تسجيل الدخول بنجاح!' : mode === 'setup-admin' ? 'تم تفعيل حساب المشرف!' : 'تم إرسال الطلب!'}
               </h4>
               <p className="text-xs text-slate-600 dark:text-slate-300 max-w-xs mx-auto leading-relaxed">
                 {success}
@@ -190,68 +165,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <>
             {/* Main Form */}
             <form onSubmit={handleSubmit} className="space-y-4">
-              {mode === 'register' && (
-                <>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">الاسم الشخصي *</label>
-                      <input
-                        type="text"
-                        required
-                        value={firstName}
-                        onChange={e => setFirstName(e.target.value)}
-                        className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:border-amber-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">الاسم العائلي *</label>
-                      <input
-                        type="text"
-                        required
-                        value={lastName}
-                        onChange={e => setLastName(e.target.value)}
-                        className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:border-amber-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">الجنس *</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setGender('ذكر')}
-                        className={`py-2 rounded-xl text-xs font-bold border transition-colors ${
-                          gender === 'ذكر'
-                            ? 'border-amber-500 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        ذكر
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setGender('أنثى')}
-                        className={`py-2 rounded-xl text-xs font-bold border transition-colors ${
-                          gender === 'أنثى'
-                            ? 'border-amber-500 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        أنثى
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">البريد الإلكتروني الأكاديمي *</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">اسم المستخدم (البريد الإلكتروني) *</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute top-3 right-3" />
                   <input
                     type="email"
                     required
+                    placeholder="example@domain.com"
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     onBlur={handleEmailBlur}
@@ -270,7 +191,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setMode('reset')}
-                        className="text-[11px] text-amber-600 dark:text-amber-400 hover:underline"
+                        className="text-[11px] text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
                       >
                         نسيت كلمة المرور؟
                       </button>
@@ -281,7 +202,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <input
                       type="password"
                       required
-                      minLength={mode === 'setup-admin' || mode === 'register' ? 6 : undefined}
+                      minLength={mode === 'setup-admin' ? 6 : undefined}
                       value={password}
                       onChange={e => setPassword(e.target.value)}
                       className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:border-amber-500"
@@ -290,7 +211,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               )}
 
-              {(mode === 'register' || mode === 'setup-admin') && (
+              {mode === 'setup-admin' && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">تأكيد كلمة المرور *</label>
                   <div className="relative">
@@ -318,32 +239,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   ? 'دخول'
                   : mode === 'setup-admin'
                   ? 'حفظ كلمة المرور والدخول'
-                  : mode === 'register'
-                  ? 'إنشاء حساب جديد'
                   : 'إرسال طلب الاسترجاع'}
               </button>
             </form>
 
-            {/* Mode Switcher Footer */}
+            {/* Footer */}
             <div className="text-center pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
               {mode === 'login' ? (
-                <p>
-                  ليس لديك حساب بعد؟{' '}
-                  <button
-                    type="button"
-                    onClick={() => { setMode('register'); setError(null); }}
-                    className="text-amber-600 dark:text-amber-400 font-bold hover:underline"
-                  >
-                    إنشاء حساب جديد
-                  </button>
-                </p>
+                <p>يتم الدخول فقط عبر البريد الإلكتروني وكلمة المرور المعتمدة من المشرف العام.</p>
               ) : (
                 <p>
-                  لديك حساب بالفعل؟{' '}
+                  العودة إلى{' '}
                   <button
                     type="button"
                     onClick={() => { setMode('login'); setError(null); }}
-                    className="text-amber-600 dark:text-amber-400 font-bold hover:underline"
+                    className="text-amber-600 dark:text-amber-400 font-bold hover:underline cursor-pointer"
                   >
                     تسجيل الدخول
                   </button>

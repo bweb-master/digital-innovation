@@ -500,62 +500,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     });
   }
 
-  // 5. Auth: Register (strictly student role)
+  // 5. Auth: Public self-registration is disabled (accounts are managed by Root Supervisors)
   if (pathname === '/api/auth/register' && method === 'POST') {
-    const body = await readJsonBody<{
-      firstName?: string;
-      lastName?: string;
-      gender?: 'ذكر' | 'أنثى';
-      email?: string;
-      password?: string;
-    }>(request);
-
-    if (!body?.firstName?.trim() || !body?.lastName?.trim() || !body?.email?.trim() || !body?.password) {
-      return jsonResponse({ error: 'يرجى ملء جميع الحقول الإلزامية' }, 400);
-    }
-    if (body.password.length < 6) {
-      return jsonResponse({ error: 'كلمة المرور يجب ألا تقل عن 6 أحرف' }, 400);
-    }
-
-    const email = normalizeEmail(body.email);
-    if (isRootSupervisorEmail(email)) {
-      return jsonResponse({ error: 'هذا البريد مخصص للإشراف العام ولا يمكن تسجيله من الواجهة العامة' }, 403);
-    }
-
-    const existing = await db.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
-    if (existing) {
-      return jsonResponse({ error: 'هذا البريد الإلكتروني مسجل بالفعل' }, 400);
-    }
-
-    const pwHash = await hashPassword(body.password);
-    const now = new Date().toISOString();
-    const id = `usr-${Date.now()}-${generateRandomToken(4)}`;
-    const studentId = `M-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    await db
-      .prepare(
-        `INSERT INTO users (id, first_name, last_name, gender, email, password_hash, role, assigned_roles, student_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        id,
-        body.firstName.trim(),
-        body.lastName.trim(),
-        body.gender === 'أنثى' ? 'أنثى' : 'ذكر',
-        email,
-        pwHash,
-        'طالب',
-        '[]',
-        studentId,
-        now
-      )
-      .run();
-
-    const row = await db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<StoredUserRow>();
-    if (!row) return jsonResponse({ error: 'تعذر إنشاء الحساب' }, 500);
-
-    const token = await createSession(db, id);
-    return jsonResponse({ user: sanitizeUser(row), token, message: 'تم إنشاء الحساب وحفظه في قاعدة البيانات بنجاح' }, 201);
+    return jsonResponse(
+      { error: 'تم إيقاف التسجيل الجديد؛ يتم إنشاء الحسابات من قبل المشرف العام فقط عبر لوحة الإدارة.' },
+      403
+    );
   }
 
   // 6. Auth: Me & Logout
