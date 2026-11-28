@@ -7,5 +7,5 @@ pages_build_output_dir = "dist"
 # (Or uncomment below and replace with your real database_id UUID if using Wrangler CLI)
 # [[d1_databases]]
  binding = "DB"
-# database_name = "digital-innovation-db"
-# database_id = "ec4dfd2d-ce88-4b00-b301-69d6d22cd63f"
+ database_name = "master-innovation-db"
+ database_id = "ec4dfd2d-ce88-4b00-b301-69d6d22cd63f"
