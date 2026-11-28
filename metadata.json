@@ -1,0 +1,8 @@
+{
+  "name": "منصة الشريعة والابتكار الرقمي",
+  "description": "المنصة الأكاديمية التفاعلية لماستر الشريعة والابتكار الرقمي بكلية الشريعة والقانون - أيت ملول",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

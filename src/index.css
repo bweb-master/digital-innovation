@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --app-font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --app-line-height: 1.6;
+    --app-bg-color: #faf8f5;
+  }
+
+  html {
+    font-size: 16.5px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html[data-smooth-scroll="true"] {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--app-font-family);
+    line-height: var(--app-line-height);
+    background-color: var(--app-bg-color);
+  }
+
+  /* Ensure hand cursor appears over all clickable buttons, links, selects, and controls */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  select:not(:disabled),
+  summary,
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="button"]:not(:disabled),
+  input[type="submit"]:not(:disabled),
+  input[type="range"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  html[data-animations="false"] *,
+  html[data-animations="false"] *::before,
+  html[data-animations="false"] *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+
+  html[data-pattern="false"] .bg-islamic-pattern,
+  html[data-pattern="false"] .bg-islamic-pattern-light {
+    background-image: none !important;
+  }
+
+  .font-serif-islamic {
+    font-family: 'Amiri', serif;
+  }
+}
+
+/* Custom 3D hover effects & academic glassmorphism */
+.perspective-1000 {
+  perspective: 1000px;
+}
+
+.transform-style-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+}
+
+/* Islamic Geometric Subtle Grid Pattern (Transparent, works beautifully over light & soft backgrounds) */
+.bg-islamic-pattern {
+  background-color: transparent;
+  background-image: radial-gradient(rgba(180, 130, 20, 0.12) 1.2px, transparent 1.2px), radial-gradient(rgba(120, 90, 40, 0.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-position: 0 0, 16px 16px;
+}
+
+.bg-islamic-pattern-light {
+  background-color: transparent;
+  background-image: radial-gradient(rgba(180, 130, 20, 0.1) 1px, transparent 1px), radial-gradient(rgba(30, 41, 59, 0.04) 1px, transparent 1px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+/* Card 3D Depth on hover */
+.card-hover-3d {
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-hover-3d:hover {
+  transform: translateY(-4px) rotateX(1deg) rotateY(-1deg);
+  box-shadow: 0 20px 25px -5px rgba(11, 21, 40, 0.15), 0 8px 10px -6px rgba(11, 21, 40, 0.1);
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 175, 55, 0.6);
+}
+
+/* Automatic gentle zoom & motion effect for Hero Image */
+@keyframes heroKenBurns {
+  0% {
+    transform: scale(1) translate(0%, 0%);
+  }
+  50% {
+    transform: scale(1.07) translate(-1%, -0.8%);
+  }
+  100% {
+    transform: scale(1) translate(0%, 0%);
+  }
+}
+
+.animate-hero-kenburns {
+  animation: heroKenBurns 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
