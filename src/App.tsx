@@ -26,7 +26,12 @@ import { IslamicTechThumbnail } from './components/IslamicTechThumbnail';
 import { MobileSinglePageView } from './components/MobileSinglePageView';
 import { HeroImageModal } from './components/HeroImageModal';
 import { UserSettingsModal } from './components/UserSettingsModal';
-import { getCleanSemesterPath } from './utils/shareLink';
+import {
+  getCleanSemesterPath,
+  safeDecodeUri,
+  safeDecodeUriComponent,
+  hasValidResearcherName
+} from './utils/shareLink';
 import { 
   Sparkles, 
   FileText, 
@@ -245,36 +250,63 @@ const MainApp: React.FC = () => {
   };
 
   // Direct lesson updater ensuring state persistence across views and backend
-  const handleUpdateLesson = async (updatedLesson: Lesson) => {
+  const handleUpdateLesson = async (updatedLesson: Lesson, previousLessonId?: string) => {
+    const targetId = previousLessonId || updatedLesson.id;
     const stampedLesson: Lesson = {
       ...updatedLesson,
+      pdfs: (updatedLesson.pdfs || []).map(p => ({ ...p, lessonId: updatedLesson.id })),
+      videos: (updatedLesson.videos || []).map(v => ({ ...v, lessonId: updatedLesson.id })),
+      audios: (updatedLesson.audios || []).map(a => ({ ...a, lessonId: updatedLesson.id })),
       updatedAt: new Date().toISOString()
     };
     setSelectedLesson(stampedLesson);
     const updatedSemesters = semesters.map(sem => ({
       ...sem,
-      subjects: sem.subjects.map(sub => ({
-        ...sub,
-        lessons: sub.lessons.map(l => l.id === stampedLesson.id ? stampedLesson : l)
-      }))
+      subjects: sem.subjects.map(sub => {
+        const exists = sub.lessons.some(l => l.id === targetId);
+        if (!exists && sub.id !== stampedLesson.subjectId) return sub;
+        return {
+          ...sub,
+          lessons: exists
+            ? sub.lessons.map(l => (l.id === targetId ? stampedLesson : l))
+            : [...sub.lessons, stampedLesson]
+        };
+      })
     }));
     await handleUpdateSemesters(updatedSemesters);
 
     setSelectedSubject(prev => {
       if (!prev) return prev;
+      const exists = prev.lessons.some(l => l.id === targetId);
+      if (!exists && prev.id !== stampedLesson.subjectId) return prev;
       return {
         ...prev,
-        lessons: prev.lessons.map(l => l.id === updatedLesson.id ? updatedLesson : l)
+        lessons: exists
+          ? prev.lessons.map(l => (l.id === targetId ? stampedLesson : l))
+          : [...prev.lessons, stampedLesson]
       };
     });
 
     setLessonContextSubject(prev => {
       if (!prev) return prev;
+      const exists = prev.lessons.some(l => l.id === targetId);
+      if (!exists && prev.id !== stampedLesson.subjectId) return prev;
       return {
         ...prev,
-        lessons: prev.lessons.map(l => l.id === updatedLesson.id ? updatedLesson : l)
+        lessons: exists
+          ? prev.lessons.map(l => (l.id === targetId ? stampedLesson : l))
+          : [...prev.lessons, stampedLesson]
       };
     });
+
+    if (
+      currentView === 'lesson' &&
+      previousLessonId &&
+      previousLessonId !== stampedLesson.id &&
+      typeof window !== 'undefined'
+    ) {
+      window.history.replaceState(null, '', encodeURI(`/lesson/${stampedLesson.id}`));
+    }
   };
 
   // Update Platform Info & Supervisor Handler - Saves to Cloudflare D1 / Local Server
@@ -323,8 +355,12 @@ const MainApp: React.FC = () => {
 
   // Browser History & Clean URL Deep-Linking
   const updateBrowserUrl = (path: string) => {
-    if (typeof window !== 'undefined' && window.location.pathname !== path) {
-      window.history.pushState(null, '', path);
+    if (typeof window !== 'undefined') {
+      const normalizedCurrent = safeDecodeUri(window.location.pathname).replace(/\/+$/, '') || '/';
+      const normalizedTarget = safeDecodeUri(path).replace(/\/+$/, '') || '/';
+      if (normalizedCurrent !== normalizedTarget) {
+        window.history.pushState(null, '', encodeURI(safeDecodeUri(path)));
+      }
     }
   };
 
@@ -336,12 +372,15 @@ const MainApp: React.FC = () => {
   };
 
   // Navigate to Semester smoothly without jarring scroll jumps
-  const handleSelectSemester = (semId: string, shouldScroll = false) => {
+  const handleSelectSemester = (semId: string, shouldScroll = false, forceSemestersView = false) => {
     setSelectedSemesterId(semId);
+    if (forceSemestersView || currentView !== 'home') {
+      setCurrentView('semesters');
+    }
     const path = getCleanSemesterPath(semId);
     updateBrowserUrl(path);
-    if (shouldScroll) {
-      window.scrollTo({ top: 0, behavior: 'instant' });
+    if (shouldScroll || forceSemestersView) {
+      window.scrollTo({ top: 0, behavior: shouldScroll ? 'smooth' : 'instant' });
     }
   };
 
@@ -385,7 +424,9 @@ const MainApp: React.FC = () => {
   // Parse and activate deep-link from current browser URL
   const resolveCurrentUrlRoute = (currentSemesters: Semester[]) => {
     if (typeof window === 'undefined') return;
-    const pathname = window.location.pathname.toLowerCase().trim();
+    const rawPathname = window.location.pathname || '/';
+    const decodedPathname = safeDecodeUri(rawPathname).trim().replace(/\/+$/, '') || '/';
+    const pathname = decodedPathname.toLowerCase();
 
     // 1. Semester routes: /semestre1, /semestre2, /semestre3, /semestre4 or /s1, /s2...
     if (pathname === '/semestre1' || pathname === '/s1' || pathname === '/semester1') {
@@ -411,10 +452,17 @@ const MainApp: React.FC = () => {
 
     // 2. Lesson route: /lesson/:id
     if (pathname.startsWith('/lesson/')) {
-      const lessonParam = pathname.replace('/lesson/', '').trim();
+      const lessonParam = safeDecodeUriComponent(decodedPathname.slice('/lesson/'.length))
+        .trim()
+        .replace(/\/+$/, '');
+      const lowerParam = lessonParam.toLowerCase();
       for (const sem of currentSemesters) {
         for (const sub of sem.subjects) {
-          const les = sub.lessons.find(l => l.id === lessonParam || l.title === decodeURIComponent(lessonParam));
+          const les = sub.lessons.find(
+            l =>
+              l.id.toLowerCase() === lowerParam ||
+              l.title.trim().toLowerCase() === lowerParam
+          );
           if (les) {
             setSelectedSubject(sub);
             setLessonContextSubject(sub);
@@ -429,9 +477,17 @@ const MainApp: React.FC = () => {
 
     // 3. Subject route: /subject/:id
     if (pathname.startsWith('/subject/')) {
-      const subjectParam = pathname.replace('/subject/', '').trim();
+      const subjectParam = safeDecodeUriComponent(decodedPathname.slice('/subject/'.length))
+        .trim()
+        .replace(/\/+$/, '');
+      const lowerParam = subjectParam.toLowerCase();
       for (const sem of currentSemesters) {
-        const sub = sem.subjects.find(s => s.id === subjectParam || s.code.toLowerCase() === subjectParam.toLowerCase() || s.title === decodeURIComponent(subjectParam));
+        const sub = sem.subjects.find(
+          s =>
+            s.id.toLowerCase() === lowerParam ||
+            s.code.toLowerCase() === lowerParam ||
+            s.title.trim().toLowerCase() === lowerParam
+        );
         if (sub) {
           setSelectedSubject(sub);
           setSelectedSemesterId(sem.id);
@@ -710,7 +766,7 @@ const MainApp: React.FC = () => {
                           </p>
                         )}
 
-                        {lesson.researcherStudent && (
+                        {hasValidResearcherName(lesson.researcherStudent) && (
                           <div className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 pt-1">
                             <UserCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                             <span className="truncate">{lesson.researcherStudent}</span>
@@ -786,7 +842,7 @@ const MainApp: React.FC = () => {
               setAdminInitialTab('curriculum');
               navigateToView('admin-dashboard');
             }}
-            onExploreSemesters={() => handleSelectSemester('sem-1')}
+            onExploreSemesters={() => handleSelectSemester('sem-1', true, true)}
           />
         )}
 
@@ -834,10 +890,10 @@ const MainApp: React.FC = () => {
             allSemesters={semesters}
             onNavigateHome={() => navigateToView('home')}
             onBack={() => {
-              handleSelectSemester(getSubjectSemester(selectedSubject).id);
+              handleSelectSemester(getSubjectSemester(selectedSubject).id, true, true);
             }}
             onBackToSemester={() => {
-              handleSelectSemester(getSubjectSemester(selectedSubject).id);
+              handleSelectSemester(getSubjectSemester(selectedSubject).id, true, true);
             }}
             onSelectLesson={les => handleOpenLesson(les, selectedSubject)}
             onUpdateLesson={handleUpdateLesson}
@@ -857,10 +913,10 @@ const MainApp: React.FC = () => {
               handleOpenSubject(lessonContextSubject);
             }}
             onBackToSemester={() => {
-              handleSelectSemester(getSubjectSemester(lessonContextSubject).id);
+              handleSelectSemester(getSubjectSemester(lessonContextSubject).id, true, true);
             }}
             onBackToSemesters={() => {
-              handleSelectSemester(getSubjectSemester(lessonContextSubject).id);
+              handleSelectSemester(getSubjectSemester(lessonContextSubject).id, true, true);
             }}
             onSelectLesson={les => handleOpenLesson(les, lessonContextSubject)}
             onOpenPdf={pdf => setSelectedPdf(pdf)}

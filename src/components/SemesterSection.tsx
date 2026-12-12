@@ -3,8 +3,9 @@ import { Semester, Subject } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
+import { ShareModal } from './ShareModal';
 import { resolveImageUrl, getGoogleDriveImageFallbackUrl } from '../utils/mediaUrl';
-import { getCleanSemesterPath, copyShareLinkToClipboard } from '../utils/shareLink';
+import { getCleanSemesterPath } from '../utils/shareLink';
 import { 
   BookOpen, 
   FileText, 
@@ -37,7 +38,7 @@ export const SemesterSection: React.FC<SemesterSectionProps> = ({
   onNotify
 }) => {
   const [internalActiveId, setInternalActiveId] = useState<string>(semesters[0]?.id || 'sem-1');
-  const [copiedShareId, setCopiedShareId] = useState<string | null>(null);
+  const [shareTarget, setShareTarget] = useState<{ path: string; title: string; subtitle?: string } | null>(null);
   const { progress } = useAuth();
   const { t, isRtl } = useLanguage();
 
@@ -51,25 +52,18 @@ export const SemesterSection: React.FC<SemesterSectionProps> = ({
     }
   };
 
-  const handleCopySemesterShare = async (sem: Semester) => {
+  const handleCopySemesterShare = (sem: Semester) => {
     const path = getCleanSemesterPath(sem.code);
-    const ok = await copyShareLinkToClipboard(path);
-    if (ok) {
-      setCopiedShareId(sem.id);
-      if (onNotify) onNotify(`تم نسخ رابط ${sem.title.split(':')[0]} بنجاح (${path})`);
-      setTimeout(() => setCopiedShareId(null), 2500);
-    }
+    setShareTarget({ path, title: sem.title.split(':')[0], subtitle: sem.code });
   };
 
-  const handleCopySubjectShare = async (e: React.MouseEvent, subject: Subject) => {
+  const handleCopySubjectShare = (e: React.MouseEvent, subject: Subject) => {
     e.stopPropagation();
-    const path = `/subject/${subject.id}`;
-    const ok = await copyShareLinkToClipboard(path);
-    if (ok) {
-      setCopiedShareId(subject.id);
-      if (onNotify) onNotify(`تم نسخ رابط مادة "${subject.title}" بنجاح (${path})`);
-      setTimeout(() => setCopiedShareId(null), 2500);
-    }
+    setShareTarget({
+      path: `/subject/${subject.id}`,
+      title: subject.title,
+      subtitle: currentSemester?.title.split(':')[0]
+    });
   };
 
   return (
@@ -134,19 +128,10 @@ export const SemesterSection: React.FC<SemesterSectionProps> = ({
                   type="button"
                   onClick={() => handleCopySemesterShare(currentSemester)}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 font-bold text-xs border border-amber-500/40 shadow-sm transition-all cursor-pointer"
-                  title="نسخ رابط هذا الفصل للمشاركة السريعة"
+                  title="مشاركة رابط هذا الفصل عبر واتساب أو النسخ"
                 >
-                  {copiedShareId === currentSemester.id ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>تم نسخ الرابط!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span>مشاركة رابط الفصل ({getCleanSemesterPath(currentSemester.code)})</span>
-                    </>
-                  )}
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>مشاركة رابط الفصل ({getCleanSemesterPath(currentSemester.code)})</span>
                 </button>
 
                 <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-500/10 px-3.5 py-2 rounded-xl border border-amber-500/20 shrink-0">
@@ -215,13 +200,9 @@ export const SemesterSection: React.FC<SemesterSectionProps> = ({
                       type="button"
                       onClick={(e) => handleCopySubjectShare(e, subject)}
                       className="absolute top-3 right-3 z-20 p-2 rounded-xl bg-slate-950/70 hover:bg-amber-500 text-white hover:text-slate-950 backdrop-blur-md border border-white/20 hover:border-amber-400 transition-all shadow-md cursor-pointer"
-                      title="نسخ رابط هذه المادة للمشاركة"
+                      title="مشاركة رابط هذه المادة عبر واتساب أو النسخ"
                     >
-                      {copiedShareId === subject.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Share2 className="w-3.5 h-3.5" />
-                      )}
+                      <Share2 className="w-3.5 h-3.5" />
                     </button>
 
                     {/* Progress Badge */}
@@ -307,6 +288,15 @@ export const SemesterSection: React.FC<SemesterSectionProps> = ({
         )}
 
       </div>
+
+      <ShareModal
+        isOpen={Boolean(shareTarget)}
+        onClose={() => setShareTarget(null)}
+        path={shareTarget?.path || '/'}
+        title={shareTarget?.title || ''}
+        subtitle={shareTarget?.subtitle}
+        onCopied={onNotify}
+      />
     </section>
   );
 };

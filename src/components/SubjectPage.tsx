@@ -5,8 +5,14 @@ import { useLanguage } from '../context/LanguageContext';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { MediaLinkField } from './MediaLinkField';
+import { ShareModal } from './ShareModal';
 import { normalizeMediaPath, resolveImageUrl, getGoogleDriveImageFallbackUrl } from '../utils/mediaUrl';
-import { copyShareLinkToClipboard } from '../utils/shareLink';
+import {
+  slugifyLessonId,
+  sanitizeCustomSlug,
+  getProfessorCreditLabel,
+  hasValidResearcherName
+} from '../utils/shareLink';
 import { 
   ArrowLeft, 
   ArrowRight, 
@@ -45,7 +51,7 @@ interface SubjectPageProps {
   onBack: () => void;
   onBackToSemester?: () => void;
   onSelectLesson: (lesson: Lesson) => void;
-  onUpdateLesson?: (newLesson: Lesson) => Promise<void>;
+  onUpdateLesson?: (newLesson: Lesson, previousLessonId?: string) => Promise<void>;
   onUpdateSemesters?: (newSemesters: Semester[]) => Promise<void>;
 }
 
@@ -66,6 +72,12 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
   // Local Subject and Lessons state for immediate updates
   const [currentSubject, setCurrentSubject] = useState<Subject>(subject);
   const [currentLessons, setCurrentLessons] = useState<Lesson[]>(subject.lessons);
+  const [shareTarget, setShareTarget] = useState<{ path: string; title: string; subtitle?: string } | null>(null);
+
+  React.useEffect(() => {
+    setCurrentSubject(subject);
+    setCurrentLessons(subject.lessons);
+  }, [subject]);
 
   // Edit Subject Modal State
   const [isEditSubjectOpen, setIsEditSubjectOpen] = useState(false);
@@ -78,7 +90,9 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
   // Add Lesson Modal State
   const [isAddLessonOpen, setIsAddLessonOpen] = useState(false);
   const [newLesTitle, setNewLesTitle] = useState('');
-  const [newLesResearcher, setNewLesResearcher] = useState('الطالب(ة) الباحث(ة)');
+  const [newLesSlug, setNewLesSlug] = useState('');
+  const [newLesSlugEdited, setNewLesSlugEdited] = useState(false);
+  const [newLesResearcher, setNewLesResearcher] = useState('');
   const [newLesSummary, setNewLesSummary] = useState('');
 
   // Delete Lesson Modal State
@@ -87,6 +101,7 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
   // Edit Lesson Card Modal State
   const [editingLesson, setEditingLesson] = useState<Lesson | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [editSlug, setEditSlug] = useState('');
   const [editTitleEn, setEditTitleEn] = useState('');
   const [editSummary, setEditSummary] = useState('');
   const [editResearcher, setEditResearcher] = useState('');
@@ -98,12 +113,20 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  const getAllExistingLessonIds = (excludeId?: string): string[] => {
+    const base = allSemesters && allSemesters.length > 0 ? allSemesters : [semester];
+    return base
+      .flatMap(sem => sem.subjects.flatMap(sub => sub.lessons.map(l => l.id)))
+      .filter(id => id !== excludeId);
+  };
+
   const handleOpenEditLessonCard = (lesson: Lesson) => {
     setEditingLesson(lesson);
     setEditTitle(lesson.title);
+    setEditSlug(lesson.id);
     setEditTitleEn(lesson.titleEn || '');
     setEditSummary(lesson.summary || '');
-    setEditResearcher(lesson.researcherStudent || 'الطالب(ة) الباحث(ة)');
+    setEditResearcher(hasValidResearcherName(lesson.researcherStudent) ? (lesson.researcherStudent || '') : '');
     setEditThumbnail(lesson.thumbnail || '');
   };
 
@@ -124,22 +147,35 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
     e.preventDefault();
     if (!editingLesson || !editTitle.trim()) return;
 
+    const existingIds = getAllExistingLessonIds(editingLesson.id);
+    const cleanedSlug = sanitizeCustomSlug(editSlug);
+    const nextId = cleanedSlug
+      ? (existingIds.some(id => id.toLowerCase() === cleanedSlug.toLowerCase())
+          ? slugifyLessonId(cleanedSlug, existingIds)
+          : cleanedSlug)
+      : editingLesson.id;
+    const idChanged = nextId !== editingLesson.id;
+
     const cleanThumb = normalizeMediaPath(editThumbnail.trim());
     const updatedLesson: Lesson = {
       ...editingLesson,
+      id: nextId,
       title: editTitle.trim(),
       titleEn: editTitleEn.trim() || undefined,
       summary: editSummary.trim() || undefined,
       researcherStudent: editResearcher.trim() || undefined,
-      thumbnail: cleanThumb || undefined
+      thumbnail: cleanThumb || undefined,
+      pdfs: (editingLesson.pdfs || []).map(p => ({ ...p, lessonId: nextId })),
+      videos: (editingLesson.videos || []).map(v => ({ ...v, lessonId: nextId })),
+      audios: (editingLesson.audios || []).map(a => ({ ...a, lessonId: nextId }))
     };
 
     // Update local lessons
-    setCurrentLessons(prev => prev.map(l => l.id === updatedLesson.id ? updatedLesson : l));
-    subject.lessons = subject.lessons.map(l => l.id === updatedLesson.id ? updatedLesson : l);
+    setCurrentLessons(prev => prev.map(l => l.id === editingLesson.id ? updatedLesson : l));
+    subject.lessons = subject.lessons.map(l => l.id === editingLesson.id ? updatedLesson : l);
 
     if (onUpdateLesson) {
-      await onUpdateLesson(updatedLesson);
+      await onUpdateLesson(updatedLesson, idChanged ? editingLesson.id : undefined);
     }
 
     setEditingLesson(null);
@@ -187,12 +223,20 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
     e.preventDefault();
     if (!newLesTitle.trim()) return;
 
+    const existingIds = getAllExistingLessonIds();
+    const customSlug = sanitizeCustomSlug(newLesSlug);
+    const lessonId = customSlug
+      ? (existingIds.some(id => id.toLowerCase() === customSlug.toLowerCase())
+          ? slugifyLessonId(customSlug, existingIds)
+          : customSlug)
+      : slugifyLessonId(newLesTitle.trim(), existingIds);
+
     const newLes: Lesson = {
-      id: `l-${Date.now()}`,
+      id: lessonId,
       subjectId: currentSubject.id,
       order: currentLessons.length + 1,
       title: newLesTitle.trim(),
-      researcherStudent: newLesResearcher.trim() || 'الطالب(ة) الباحث(ة)',
+      researcherStudent: newLesResearcher.trim() || undefined,
       summary: newLesSummary.trim() || undefined,
       sections: [
         {
@@ -218,8 +262,10 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
     }
 
     setNewLesTitle('');
+    setNewLesSlug('');
+    setNewLesSlugEdited(false);
     setNewLesSummary('');
-    setNewLesResearcher('الطالب(ة) الباحث(ة)');
+    setNewLesResearcher('');
     setIsAddLessonOpen(false);
     showToast('تمت إضافة المحور/الدرس الجديد بنجاح');
   };
@@ -302,10 +348,7 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={async () => {
-                const ok = await copyShareLinkToClipboard(`/subject/${currentSubject.id}`);
-                if (ok) showToast(`تم نسخ رابط مادة "${currentSubject.title}" بنجاح (/subject/${currentSubject.id})`);
-              }}
+              onClick={() => setShareTarget({ path: `/subject/${currentSubject.id}`, title: currentSubject.title, subtitle: semester.title.split(':')[0] })}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-50 dark:bg-amber-950/40 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors cursor-pointer shadow-xs"
               title="مشاركة رابط هذه المادة"
             >
@@ -371,11 +414,11 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
               <div className="flex flex-wrap items-center gap-4 pt-2 text-xs text-amber-300">
                 <div className="flex items-center gap-1.5 font-semibold">
                   <UserCheck className="w-4 h-4 text-amber-400" />
-                  <span>الأستاذ المشرف: <strong className="text-white text-sm">{currentSubject.professor}</strong></span>
+                  <span>
+                    {getProfessorCreditLabel(currentSubject.professor, currentSubject.professorTitle)}{' '}
+                    <strong className="text-white text-sm">{currentSubject.professor}</strong>
+                  </span>
                 </div>
-                {currentSubject.professorTitle && (
-                  <span className="text-slate-300 font-medium">({currentSubject.professorTitle})</span>
-                )}
               </div>
             </div>
 
@@ -473,8 +516,10 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
                 type="button"
                 onClick={() => {
                   setNewLesTitle('');
+                  setNewLesSlug('');
+                  setNewLesSlugEdited(false);
                   setNewLesSummary('');
-                  setNewLesResearcher('الطالب(ة) الباحث(ة)');
+                  setNewLesResearcher('');
                   setIsAddLessonOpen(true);
                 }}
                 className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
@@ -530,12 +575,14 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
                       )}
 
                       <div className="flex flex-wrap items-center gap-3.5 text-xs text-slate-500 pt-1">
-                        {lesson.researcherStudent && (
-                          <span className="text-slate-700 dark:text-slate-300 font-medium">
-                            إعداد: <strong>{lesson.researcherStudent}</strong>
-                          </span>
+                        {hasValidResearcherName(lesson.researcherStudent) && (
+                          <>
+                            <span className="text-slate-700 dark:text-slate-300 font-medium">
+                              إعداد: <strong>{lesson.researcherStudent}</strong>
+                            </span>
+                            <span>·</span>
+                          </>
                         )}
-                        <span>·</span>
                         <span className="flex items-center gap-1">
                           <FileText className="w-3.5 h-3.5 text-emerald-500" />
                           <span>{lesson.pdfs.length} PDF</span>
@@ -571,13 +618,16 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
                     {/* Share Lesson Direct Link */}
                     <button
                       type="button"
-                      onClick={async (e) => {
+                      onClick={(e) => {
                         e.stopPropagation();
-                        const ok = await copyShareLinkToClipboard(`/lesson/${lesson.id}`);
-                        if (ok) showToast(`تم نسخ رابط درس "${lesson.title}" بنجاح (/lesson/${lesson.id})`);
+                        setShareTarget({
+                          path: `/lesson/${lesson.id}`,
+                          title: lesson.title,
+                          subtitle: currentSubject.title
+                        });
                       }}
                       className="p-2.5 rounded-xl bg-slate-100 hover:bg-amber-500 text-slate-600 hover:text-slate-950 dark:bg-slate-800 dark:hover:bg-amber-500 dark:text-slate-300 dark:hover:text-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-bold transition-all flex items-center justify-center cursor-pointer shadow-xs"
-                      title="نسخ رابط هذا الدرس للمشاركة المباشرة"
+                      title="مشاركة رابط هذا الدرس عبر واتساب أو النسخ"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                     </button>
@@ -703,6 +753,33 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
                 />
               </div>
 
+              <div className="p-3 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-500/25 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-amber-500" />
+                    <span>رابط الدرس المباشر (تعديل الرابط باسم الدرس)</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setEditSlug(slugifyLessonId(editTitle, getAllExistingLessonIds(editingLesson.id)))}
+                    className="text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                  >
+                    توليد من عنوان الدرس
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={editSlug}
+                  onChange={e => setEditSlug(e.target.value)}
+                  dir="ltr"
+                  placeholder="توظيف-الذكاء-الاصطناعي"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
+                />
+                <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                  .../lesson/{sanitizeCustomSlug(editSlug) || editingLesson.id}
+                </p>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   العنوان الثانوي / اللاتيني (اختياري)
@@ -718,13 +795,13 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  اسم الطالب(ة) الباحث(ة) المعد(ة) للدرس
+                  معدّ الدرس (الاسم)
                 </label>
                 <input
                   type="text"
                   value={editResearcher}
                   onChange={e => setEditResearcher(e.target.value)}
-                  placeholder="مثال: عمر خلود / فاطمة الزهراء أمغار"
+                  placeholder="مثال: الطالب امبارك العواد"
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -956,20 +1033,60 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
                   type="text"
                   required
                   value={newLesTitle}
-                  onChange={e => setNewLesTitle(e.target.value)}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setNewLesTitle(val);
+                    if (!newLesSlugEdited) {
+                      setNewLesSlug(val.trim() ? slugifyLessonId(val, getAllExistingLessonIds()) : '');
+                    }
+                  }}
                   placeholder="مثال: هندسة الأوامر وأدوات التحقق العلمي"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-bold"
                 />
               </div>
 
+              <div className="p-3 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-500/25 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-amber-500" />
+                    <span>رابط الدرس المباشر (يُشتق من اسم الدرس ويمكن تعديله)</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewLesSlugEdited(false);
+                      setNewLesSlug(slugifyLessonId(newLesTitle, getAllExistingLessonIds()));
+                    }}
+                    className="text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                  >
+                    توليد من عنوان الدرس
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={newLesSlug}
+                  onChange={e => {
+                    setNewLesSlugEdited(true);
+                    setNewLesSlug(e.target.value);
+                  }}
+                  dir="ltr"
+                  placeholder="هندسة-الأوامر-وأدوات-التحقق-العلمي"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
+                />
+                <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                  .../lesson/{sanitizeCustomSlug(newLesSlug) || '...'}
+                </p>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  اسم الطالب(ة) الباحث(ة)
+                  معدّ الدرس (الاسم)
                 </label>
                 <input
                   type="text"
                   value={newLesResearcher}
                   onChange={e => setNewLesResearcher(e.target.value)}
+                  placeholder="مثال: الطالب امبارك العواد"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -1007,6 +1124,16 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* Share Modal */}
+      <ShareModal
+        isOpen={Boolean(shareTarget)}
+        onClose={() => setShareTarget(null)}
+        path={shareTarget?.path || `/subject/${currentSubject.id}`}
+        title={shareTarget?.title || currentSubject.title}
+        subtitle={shareTarget?.subtitle}
+        onCopied={showToast}
+      />
 
       {/* Confirm Delete Lesson Modal */}
       <ConfirmDeleteModal

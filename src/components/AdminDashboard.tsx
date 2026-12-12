@@ -8,6 +8,7 @@ import { PlatformSettingsCards } from './PlatformSettingsCards';
 import { resolveVideoEmbedUrl, resolveAudioSource, resolveImageUrl, getGoogleDriveImageFallbackUrl, normalizeMediaPath } from '../utils/mediaUrl';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { isRootSupervisorEmail } from '../utils/passwordCrypto';
+import { slugifyLessonId, sanitizeCustomSlug, hasValidResearcherName } from '../utils/shareLink';
 import { 
   ShieldCheck, 
   Users, 
@@ -58,7 +59,8 @@ import {
   History,
   SlidersHorizontal,
   LayoutTemplate,
-  Eye
+  Eye,
+  Link2
 } from 'lucide-react';
 import { initialSemesters } from '../data/initialData';
 
@@ -337,6 +339,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // New Lesson form modal state
   const [showAddLessonModal, setShowAddLessonModal] = useState(false);
   const [newLessonTitle, setNewLessonTitle] = useState('');
+  const [newLessonSlug, setNewLessonSlug] = useState('');
+  const [newLessonSlugEdited, setNewLessonSlugEdited] = useState(false);
   const [newLessonResearcher, setNewLessonResearcher] = useState('');
   const [newLessonSummary, setNewLessonSummary] = useState('');
   const [newLessonThumbnail, setNewLessonThumbnail] = useState('');
@@ -353,6 +357,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Edit Lesson state
   const [editingLesson, setEditingLesson] = useState<Lesson | null>(null);
   const [editLessonTitle, setEditLessonTitle] = useState('');
+  const [editLessonSlug, setEditLessonSlug] = useState('');
   const [editLessonResearcher, setEditLessonResearcher] = useState('');
   const [editLessonSummary, setEditLessonSummary] = useState('');
   const [editLessonThumbnail, setEditLessonThumbnail] = useState('');
@@ -975,12 +980,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const getAllExistingLessonIds = (excludeId?: string): string[] => {
+    return semesters
+      .flatMap(sem => sem.subjects.flatMap(sub => sub.lessons.map(l => l.id)))
+      .filter(id => id !== excludeId);
+  };
+
   // Add Lesson
   const handleCreateLesson = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newLessonTitle.trim() || !currentSubject) return;
 
-    const lessonId = `les-${Date.now()}`;
+    const existingIds = getAllExistingLessonIds();
+    const customSlug = sanitizeCustomSlug(newLessonSlug);
+    const lessonId = customSlug
+      ? (existingIds.some(id => id.toLowerCase() === customSlug.toLowerCase())
+          ? slugifyLessonId(customSlug, existingIds)
+          : customSlug)
+      : slugifyLessonId(newLessonTitle.trim(), existingIds);
+
     const resolvedVideo = newLessonVideoUrl.trim()
       ? resolveVideoEmbedUrl(newLessonVideoUrl.trim()).embedUrl
       : 'https://www.youtube.com/embed/dQw4w9WgXcQ';
@@ -1051,6 +1069,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const res = await onUpdateSemesters(updated);
     setShowAddLessonModal(false);
     setNewLessonTitle('');
+    setNewLessonSlug('');
+    setNewLessonSlugEdited(false);
     setNewLessonResearcher('');
     setNewLessonSummary('');
     setNewLessonThumbnail('');
@@ -1113,6 +1133,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveLessonEdit = async () => {
     if (!editingLesson || !editLessonTitle.trim()) return;
 
+    const existingIds = getAllExistingLessonIds(editingLesson.id);
+    const cleanedSlug = sanitizeCustomSlug(editLessonSlug);
+    const nextLessonId = cleanedSlug
+      ? (existingIds.some(id => id.toLowerCase() === cleanedSlug.toLowerCase())
+          ? slugifyLessonId(cleanedSlug, existingIds)
+          : cleanedSlug)
+      : editingLesson.id;
+
     const updated = semesters.map(sem => {
       return {
         ...sem,
@@ -1129,7 +1157,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   if (updatedPdfs.length > 0) {
                     updatedPdfs = [{ ...updatedPdfs[0], title: editLessonPdfTitle.trim() || updatedPdfs[0].title, fileUrl: normalizedPdf || updatedPdfs[0].fileUrl }, ...updatedPdfs.slice(1)];
                   } else if (normalizedPdf) {
-                    updatedPdfs = [{ id: `pdf-${Date.now()}`, lessonId: les.id, title: editLessonPdfTitle.trim() || 'وثيقة PDF', fileUrl: normalizedPdf }];
+                    updatedPdfs = [{ id: `pdf-${Date.now()}`, lessonId: nextLessonId, title: editLessonPdfTitle.trim() || 'وثيقة PDF', fileUrl: normalizedPdf }];
                   }
                 }
 
@@ -1149,7 +1177,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   } else if (vUrl) {
                     updatedVideos = [{
                       id: `vid-${Date.now()}`,
-                      lessonId: les.id,
+                      lessonId: nextLessonId,
                       title: editLessonVideoTitle.trim() || 'المحاضرة المرئية',
                       youtubeUrl: vUrl,
                       thumbnail: vThumb,
@@ -1172,7 +1200,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   } else if (normAudio) {
                     updatedAudios = [{
                       id: `aud-${Date.now()}`,
-                      lessonId: les.id,
+                      lessonId: nextLessonId,
                       title: editLessonAudioTitle.trim() || 'المحاضرة الصوتية',
                       audioUrl: normAudio,
                       speaker: editLessonAudioSpeaker.trim() || s.professor,
@@ -1183,6 +1211,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 return {
                   ...les,
+                  id: nextLessonId,
                   title: editLessonTitle.trim(),
                   researcherStudent: editLessonResearcher.trim() || undefined,
                   summary: editLessonSummary.trim() || undefined,
@@ -1191,9 +1220,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     { ...firstSec, body: editLessonText.trim() },
                     ...les.sections.slice(1)
                   ],
-                  pdfs: updatedPdfs,
-                  videos: updatedVideos,
-                  audios: updatedAudios
+                  pdfs: updatedPdfs.map(p => ({ ...p, lessonId: nextLessonId })),
+                  videos: updatedVideos.map(v => ({ ...v, lessonId: nextLessonId })),
+                  audios: updatedAudios.map(a => ({ ...a, lessonId: nextLessonId }))
                 };
               }
               return les;
@@ -1215,7 +1244,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const startEditLesson = (lesson: Lesson) => {
     setEditingLesson(lesson);
     setEditLessonTitle(lesson.title);
-    setEditLessonResearcher(lesson.researcherStudent || '');
+    setEditLessonSlug(lesson.id);
+    setEditLessonResearcher(hasValidResearcherName(lesson.researcherStudent) ? (lesson.researcherStudent || '') : '');
     setEditLessonSummary(lesson.summary || '');
     setEditLessonThumbnail(lesson.thumbnail || '');
     setEditLessonText(lesson.sections[0]?.body || '');
@@ -1729,7 +1759,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
 
                     <button
-                      onClick={() => setShowAddLessonModal(true)}
+                      onClick={() => {
+                        setNewLessonTitle('');
+                        setNewLessonSlug('');
+                        setNewLessonSlugEdited(false);
+                        setShowAddLessonModal(true);
+                      }}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -1775,8 +1810,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
 
                           <div className="flex items-center gap-3 text-xs text-slate-500 pr-8">
-                            {lesson.researcherStudent && <span>الباحث: {lesson.researcherStudent}</span>}
-                            <span>·</span>
+                            {hasValidResearcherName(lesson.researcherStudent) && (
+                              <>
+                                <span>إعداد: {lesson.researcherStudent}</span>
+                                <span>·</span>
+                              </>
+                            )}
                             <span>{lesson.pdfs.length} ملفات PDF</span>
                             <span>·</span>
                             <span>{lesson.videos.length} فيديوهات</span>
@@ -3123,19 +3162,58 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="text"
                 required
                 value={newLessonTitle}
-                onChange={e => setNewLessonTitle(e.target.value)}
+                onChange={e => {
+                  const val = e.target.value;
+                  setNewLessonTitle(val);
+                  if (!newLessonSlugEdited) {
+                    setNewLessonSlug(val.trim() ? slugifyLessonId(val, getAllExistingLessonIds()) : '');
+                  }
+                }}
                 placeholder="مثال: تطبيقات التعلم الآلي في فحص الأسانيد"
                 className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
               />
             </div>
 
+            <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-500/25 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-amber-500" />
+                  <span>رابط الدرس المباشر (يُشتق من اسم الدرس ويمكن تعديله)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewLessonSlugEdited(false);
+                    setNewLessonSlug(slugifyLessonId(newLessonTitle, getAllExistingLessonIds()));
+                  }}
+                  className="text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                >
+                  توليد من عنوان الدرس
+                </button>
+              </div>
+              <input
+                type="text"
+                value={newLessonSlug}
+                onChange={e => {
+                  setNewLessonSlugEdited(true);
+                  setNewLessonSlug(e.target.value);
+                }}
+                dir="ltr"
+                placeholder="تطبيقات-التعلم-الآلي-في-فحص-الأسانيد"
+                className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
+              />
+              <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                .../lesson/{sanitizeCustomSlug(newLessonSlug) || '...'}
+              </p>
+            </div>
+
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">اسم الطالب(ة) الباحث(ة)</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">معدّ الدرس (الاسم)</label>
               <input
                 type="text"
                 value={newLessonResearcher}
                 onChange={e => setNewLessonResearcher(e.target.value)}
-                placeholder="مثال: يوسف الإدريسي (طالب باحث)"
+                placeholder="مثال: الطالب امبارك العواد"
                 className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -3281,12 +3359,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               />
             </div>
 
+            <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-500/25 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-amber-500" />
+                  <span>رابط الدرس المباشر (تعديل الرابط باسم الدرس)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setEditLessonSlug(slugifyLessonId(editLessonTitle, getAllExistingLessonIds(editingLesson.id)))}
+                  className="text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                >
+                  توليد من عنوان الدرس
+                </button>
+              </div>
+              <input
+                type="text"
+                value={editLessonSlug}
+                onChange={e => setEditLessonSlug(e.target.value)}
+                dir="ltr"
+                placeholder="توظيف-الذكاء-الاصطناعي"
+                className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
+              />
+              <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                .../lesson/{sanitizeCustomSlug(editLessonSlug) || editingLesson.id}
+              </p>
+            </div>
+
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">اسم الطالب(ة) الباحث(ة)</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">معدّ الدرس (الاسم)</label>
               <input
                 type="text"
                 value={editLessonResearcher}
                 onChange={e => setEditLessonResearcher(e.target.value)}
+                placeholder="مثال: الطالب امبارك العواد"
                 className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
               />
             </div>

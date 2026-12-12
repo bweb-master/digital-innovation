@@ -6,8 +6,9 @@ import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { SilhouetteAvatar } from './SilhouetteAvatar';
 import { AudioPlayerSection } from './AudioPlayerSection';
 import { MobileCurriculumView } from './MobileCurriculumView';
+import { ShareModal } from './ShareModal';
 import { resolveImageUrl } from '../utils/mediaUrl';
-import { getCleanSemesterPath, copyShareLinkToClipboard } from '../utils/shareLink';
+import { getCleanSemesterPath } from '../utils/shareLink';
 import confetti from 'canvas-confetti';
 import { 
   BookOpen, 
@@ -55,7 +56,7 @@ interface MobileSinglePageViewProps {
   onOpenAuth: () => void;
   onOpenPdf: (pdf: PDFDocument) => void;
   onOpenVideo: (video: VideoItem) => void;
-  onUpdateLesson?: (updatedLesson: Lesson) => Promise<void>;
+  onUpdateLesson?: (updatedLesson: Lesson, previousLessonId?: string) => Promise<void>;
   onUpdateSemesters?: (newSemesters: Semester[]) => Promise<void>;
   onEditHeroImage?: () => void;
   onOpenSettings?: () => void;
@@ -127,6 +128,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
   // Focused View for Mobile: Display only single unit or lesson when opened
   const [focusedSubjectId, setFocusedSubjectId] = useState<string | null>(null);
   const [focusedLessonId, setFocusedLessonId] = useState<string | null>(null);
+  const [shareTarget, setShareTarget] = useState<{ path: string; title: string; subtitle?: string } | null>(null);
 
   const currentSemester = semesters.find(s => s.id === activeSemesterId) || semesters[0];
 
@@ -161,25 +163,20 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
     }));
   };
 
-  const handleShareSemester = async () => {
+  const handleShareSemester = () => {
     if (!currentSemester) return;
     const path = getCleanSemesterPath(currentSemester.code);
-    const ok = await copyShareLinkToClipboard(path);
-    if (ok) onNotify(`تم نسخ رابط ${currentSemester.title.split(':')[0]} (${path})`);
+    setShareTarget({ path, title: currentSemester.title.split(':')[0], subtitle: currentSemester.code });
   };
 
-  const handleShareSubject = async (e: React.MouseEvent, subject: Subject) => {
+  const handleShareSubject = (e: React.MouseEvent, subject: Subject) => {
     e.stopPropagation();
-    const path = `/subject/${subject.id}`;
-    const ok = await copyShareLinkToClipboard(path);
-    if (ok) onNotify(`تم نسخ رابط مادة "${subject.title}" (${path})`);
+    setShareTarget({ path: `/subject/${subject.id}`, title: subject.title, subtitle: currentSemester?.title.split(':')[0] });
   };
 
-  const handleShareLesson = async (e: React.MouseEvent, lesson: Lesson) => {
+  const handleShareLesson = (e: React.MouseEvent, lesson: Lesson) => {
     e.stopPropagation();
-    const path = `/lesson/${lesson.id}`;
-    const ok = await copyShareLinkToClipboard(path);
-    if (ok) onNotify(`تم نسخ رابط درس "${lesson.title}" (${path})`);
+    setShareTarget({ path: `/lesson/${lesson.id}`, title: lesson.title, subtitle: focusedSubject?.title });
   };
 
   const handleAnswerSelect = (lessonId: string, questionId: string, optionIdx: number) => {
@@ -719,6 +716,15 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
           </div>
         </div>
       )}
+
+      <ShareModal
+        isOpen={Boolean(shareTarget)}
+        onClose={() => setShareTarget(null)}
+        path={shareTarget?.path || '/'}
+        title={shareTarget?.title || ''}
+        subtitle={shareTarget?.subtitle}
+        onCopied={onNotify}
+      />
 
     </div>
   );

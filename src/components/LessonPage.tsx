@@ -7,8 +7,14 @@ import { AudioPlayerSection } from './AudioPlayerSection';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { MediaLinkField } from './MediaLinkField';
+import { ShareModal } from './ShareModal';
 import { resolveVideoEmbedUrl, resolveAudioSource, getVideoThumbnailUrl, normalizeMediaPath } from '../utils/mediaUrl';
-import { copyShareLinkToClipboard } from '../utils/shareLink';
+import {
+  slugifyLessonId,
+  sanitizeCustomSlug,
+  getProfessorCreditLabel,
+  hasValidResearcherName
+} from '../utils/shareLink';
 import { 
   ArrowLeft, 
   ArrowRight, 
@@ -61,7 +67,7 @@ interface LessonPageProps {
   onSelectLesson: (lesson: Lesson) => void;
   onOpenPdf: (pdf: PDFDocument) => void;
   onOpenVideo: (video: VideoItem) => void;
-  onUpdateLesson?: (updatedLesson: Lesson) => Promise<void>;
+  onUpdateLesson?: (updatedLesson: Lesson, previousLessonId?: string) => Promise<void>;
   onUpdateSemesters?: (newSemesters: Semester[]) => Promise<void>;
   allSemesters?: Semester[];
 }
@@ -86,10 +92,15 @@ export const LessonPage: React.FC<LessonPageProps> = ({
 
   const [currentLesson, setCurrentLesson] = useState<Lesson>(lesson);
   const [currentSubject, setCurrentSubject] = useState<Subject>(subject);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
 
   useEffect(() => {
     setCurrentLesson(lesson);
   }, [lesson]);
+
+  useEffect(() => {
+    setCurrentSubject(subject);
+  }, [subject]);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const showToast = (msg: string) => {
@@ -97,10 +108,10 @@ export const LessonPage: React.FC<LessonPageProps> = ({
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const saveUpdatedLesson = async (updated: Lesson, msg?: string) => {
+  const saveUpdatedLesson = async (updated: Lesson, msg?: string, previousLessonId?: string) => {
     setCurrentLesson(updated);
     if (onUpdateLesson) {
-      await onUpdateLesson(updated);
+      await onUpdateLesson(updated, previousLessonId);
     }
     if (msg) showToast(msg);
   };
@@ -108,6 +119,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   // Header & Thumbnail State
   const [headerModalOpen, setHeaderModalOpen] = useState(false);
   const [hdrTitle, setHdrTitle] = useState('');
+  const [hdrSlug, setHdrSlug] = useState('');
   const [hdrTitleEn, setHdrTitleEn] = useState('');
   const [hdrSummary, setHdrSummary] = useState('');
   const [hdrResearcher, setHdrResearcher] = useState('');
@@ -117,9 +129,10 @@ export const LessonPage: React.FC<LessonPageProps> = ({
 
   const handleOpenHeaderModal = () => {
     setHdrTitle(currentLesson.title);
+    setHdrSlug(currentLesson.id);
     setHdrTitleEn(currentLesson.titleEn || '');
     setHdrSummary(currentLesson.summary || '');
-    setHdrResearcher(currentLesson.researcherStudent || '');
+    setHdrResearcher(hasValidResearcherName(currentLesson.researcherStudent) ? (currentLesson.researcherStudent || '') : '');
     setHdrThumbnail(currentLesson.thumbnail || '');
     setHdrProfessor(currentSubject.professor);
     setHdrProfessorTitle(currentSubject.professorTitle || '');
@@ -149,25 +162,51 @@ export const LessonPage: React.FC<LessonPageProps> = ({
     }
   };
 
+  const getOtherLessonIds = () => {
+    const base = allSemesters && allSemesters.length > 0 ? allSemesters : [semester];
+    return base
+      .flatMap(sem => sem.subjects.flatMap(sub => sub.lessons.map(l => l.id)))
+      .filter(id => id !== currentLesson.id);
+  };
+
   const handleSaveHeaderModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hdrTitle.trim()) return;
+
+    const otherLessonIds = getOtherLessonIds();
+    const cleanedSlug = sanitizeCustomSlug(hdrSlug);
+    const nextLessonId = cleanedSlug
+      ? (otherLessonIds.some(id => id.toLowerCase() === cleanedSlug.toLowerCase())
+          ? slugifyLessonId(cleanedSlug, otherLessonIds)
+          : cleanedSlug)
+      : currentLesson.id;
+    const idChanged = nextLessonId !== currentLesson.id;
+
     const updated: Lesson = {
       ...currentLesson,
+      id: nextLessonId,
       title: hdrTitle.trim(),
       titleEn: hdrTitleEn.trim() || undefined,
       summary: hdrSummary.trim() || undefined,
       researcherStudent: hdrResearcher.trim() || undefined,
-      thumbnail: normalizeMediaPath(hdrThumbnail.trim()) || undefined
+      thumbnail: normalizeMediaPath(hdrThumbnail.trim()) || undefined,
+      pdfs: (currentLesson.pdfs || []).map(p => ({ ...p, lessonId: nextLessonId })),
+      videos: (currentLesson.videos || []).map(v => ({ ...v, lessonId: nextLessonId })),
+      audios: (currentLesson.audios || []).map(a => ({ ...a, lessonId: nextLessonId }))
     };
-    await saveUpdatedLesson(updated, 'تم تحديث بيانات وعنوان الدرس بنجاح');
+    await saveUpdatedLesson(
+      updated,
+      'تم تحديث بيانات وعنوان الدرس بنجاح',
+      idChanged ? currentLesson.id : undefined
+    );
 
     // Also update supervising professor if changed
     if (hdrProfessor.trim() !== currentSubject.professor || hdrProfessorTitle.trim() !== (currentSubject.professorTitle || '')) {
       const updatedSub: Subject = {
         ...currentSubject,
         professor: hdrProfessor.trim() || currentSubject.professor,
-        professorTitle: hdrProfessorTitle.trim() || undefined
+        professorTitle: hdrProfessorTitle.trim() || undefined,
+        lessons: currentSubject.lessons.map(l => (l.id === currentLesson.id || l.id === nextLessonId ? updated : l))
       };
       setCurrentSubject(updatedSub);
       if (onUpdateSemesters) {
@@ -1094,12 +1133,9 @@ export const LessonPage: React.FC<LessonPageProps> = ({
           <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
             <button
               type="button"
-              onClick={async () => {
-                const ok = await copyShareLinkToClipboard(`/lesson/${currentLesson.id}`);
-                if (ok) showToast(`تم نسخ رابط درس "${currentLesson.title}" بنجاح (/lesson/${currentLesson.id})`);
-              }}
+              onClick={() => setShareModalOpen(true)}
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-amber-500/30 bg-amber-50 dark:bg-amber-950/40 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors shadow-xs cursor-pointer"
-              title="مشاركة رابط هذا الدرس المباشر"
+              title="مشاركة رابط الدرس أو نسخه أو إرساله عبر واتساب"
             >
               <Share2 className="w-3.5 h-3.5" />
               <span>مشاركة رابط الدرس</span>
@@ -1161,21 +1197,26 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                 </p>
               )}
 
-              {currentLesson.researcherStudent && (
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300 pt-1">
-                  <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300 pt-1">
+                {hasValidResearcherName(currentLesson.researcherStudent) && (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <UserCheck className="w-4 h-4 text-amber-400" />
+                      <span>إعداد: <strong className="text-white">{currentLesson.researcherStudent}</strong></span>
+                    </div>
+                    <span className="text-slate-500">|</span>
+                  </>
+                )}
+                <div className="flex items-center gap-1.5">
+                  {!hasValidResearcherName(currentLesson.researcherStudent) && (
                     <UserCheck className="w-4 h-4 text-amber-400" />
-                    <span>إعداد الطالب(ة) الباحث(ة): <strong className="text-white">{currentLesson.researcherStudent}</strong></span>
-                  </div>
-                  <span className="text-slate-500">|</span>
+                  )}
                   <span>
-                    إشراف الأستاذ المحاضر: <strong className="text-amber-300">{currentSubject.professor}</strong>
-                    {currentSubject.professorTitle && (
-                      <span className="text-slate-400 font-normal mr-1">({currentSubject.professorTitle})</span>
-                    )}
+                    {getProfessorCreditLabel(currentSubject.professor, currentSubject.professorTitle)}{' '}
+                    <strong className="text-amber-300">{currentSubject.professor}</strong>
                   </span>
                 </div>
-              )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start lg:self-center">
@@ -2149,6 +2190,33 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                 />
               </div>
 
+              <div className="p-3 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-500/25 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Link className="w-3.5 h-3.5 text-amber-500" />
+                    <span>رابط الدرس المباشر (تعديل الرابط باسم الدرس)</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setHdrSlug(slugifyLessonId(hdrTitle, getOtherLessonIds()))}
+                    className="text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                  >
+                    توليد تلقائي من عنوان الدرس
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={hdrSlug}
+                  onChange={e => setHdrSlug(e.target.value)}
+                  dir="ltr"
+                  placeholder="مثال: توظيف-الذكاء-الاصطناعي-في-التدقيق-اللغوي"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
+                />
+                <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                  .../lesson/{sanitizeCustomSlug(hdrSlug) || currentLesson.id}
+                </p>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   العنوان الثانوي / اللاتيني (اختياري)
@@ -2163,12 +2231,13 @@ export const LessonPage: React.FC<LessonPageProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  اسم الطالب(ة) الباحث(ة) المعد(ة)
+                  معدّ الدرس (الاسم)
                 </label>
                 <input
                   type="text"
                   value={hdrResearcher}
                   onChange={e => setHdrResearcher(e.target.value)}
+                  placeholder="مثال: الطالب امبارك العواد"
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-medium"
                 />
               </div>
@@ -2864,6 +2933,15 @@ export const LessonPage: React.FC<LessonPageProps> = ({
           </div>
         </div>
       )}
+
+      <ShareModal
+        isOpen={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        path={`/lesson/${currentLesson.id}`}
+        title={currentLesson.title}
+        subtitle={currentSubject.title}
+        onCopied={showToast}
+      />
 
       {/* CONFIRM DELETE MODAL FOR ALL ITEMS IN LESSON PAGE */}
       <ConfirmDeleteModal

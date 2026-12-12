@@ -1,5 +1,5 @@
 /**
- * Helper utilities for Clean URLs and Direct Deep-Link Sharing
+ * Helper utilities for Clean URLs, Custom Lesson Slugs, Professor Labels, and Direct Deep-Link Sharing
  */
 
 export function getCleanSemesterPath(semesterIdOrCode: string): string {
@@ -11,10 +11,68 @@ export function getCleanSemesterPath(semesterIdOrCode: string): string {
   return '/semestre1';
 }
 
+export function safeDecodeUriComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+export function safeDecodeUri(value: string): string {
+  try {
+    return decodeURI(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Sanitizes a user-provided lesson URL slug while preserving Arabic and Latin characters.
+ */
+export function sanitizeCustomSlug(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[\s/\\?#%&+=:,"'()[\]{}<>|*!؟،؛«»]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Generates a unique, clean URL slug from a lesson title.
+ */
+export function slugifyLessonId(
+  title: string,
+  existingIds: string[] = [],
+  fallbackPrefix = 'lesson'
+): string {
+  let base = sanitizeCustomSlug(title);
+  if (!base) {
+    base = `${fallbackPrefix}-${Date.now()}`;
+  }
+
+  const lowerSet = new Set(existingIds.map(id => id.toLowerCase()));
+  if (!lowerSet.has(base.toLowerCase())) {
+    return base;
+  }
+
+  let counter = 2;
+  while (lowerSet.has(`${base}-${counter}`.toLowerCase())) {
+    counter++;
+  }
+  return `${base}-${counter}`;
+}
+
 export function getFullShareUrl(path: string): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const decodedPath = safeDecodeUri(path);
+  const cleanPath = decodedPath.startsWith('/') ? decodedPath : `/${decodedPath}`;
   return `${origin}${cleanPath}`;
+}
+
+export function getEncodedShareUrl(path: string): string {
+  const full = path.startsWith('http') ? safeDecodeUri(path) : getFullShareUrl(path);
+  return encodeURI(full);
 }
 
 export async function copyShareLinkToClipboard(urlOrPath: string): Promise<boolean> {
@@ -40,4 +98,41 @@ export async function copyShareLinkToClipboard(urlOrPath: string): Promise<boole
   } catch {
     return false;
   }
+}
+
+/**
+ * Derives the appropriate Arabic academic credit label (e.g., 'إشراف الدكتور:')
+ * based on the professor's stored name and academic title.
+ */
+export function getProfessorCreditLabel(professor?: string, professorTitle?: string): string {
+  const prof = (professor || '').trim();
+  const title = (professorTitle || '').trim();
+
+  if (/^(لجنة|هيئة|فريق)/.test(prof)) {
+    return 'إشراف:';
+  }
+  if (/^(أ\.د\.?|أستاذ\s+دكتور)/.test(prof) || /أ\.د|أستاذ\s+دكتور/.test(title)) {
+    return 'إشراف الأستاذ الدكتور:';
+  }
+  if (/^(دكتورة|الدكتورة|د\.ة)/.test(prof) || /دكتورة|الدكتورة|أستاذة/.test(title)) {
+    return 'إشراف الدكتورة:';
+  }
+  if (/^(د\s*\.|د\/|دكتور|الدكتور)/.test(prof) || /دكتور|الدكتور/.test(title)) {
+    return 'إشراف الدكتور:';
+  }
+  if (/^(ذة\s*\.|الأستاذة|أستاذة)/.test(prof) || /الأستاذة|أستاذة/.test(title)) {
+    return 'إشراف الأستاذة:';
+  }
+  if (/^(ذ\s*\.|ذ\/|أستاذ|الأستاذ)/.test(prof) || /أستاذ/.test(title)) {
+    return 'إشراف الأستاذ:';
+  }
+  return 'إشراف:';
+}
+
+/**
+ * Checks whether a researcher name is valid and not the generic placeholder text.
+ */
+export function hasValidResearcherName(researcher?: string): boolean {
+  const clean = (researcher || '').trim();
+  return Boolean(clean && clean !== 'الطالب(ة) الباحث(ة)');
 }

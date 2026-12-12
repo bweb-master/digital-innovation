@@ -15,6 +15,7 @@ import {
   Layers
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { getProfessorCreditLabel, hasValidResearcherName } from '../utils/shareLink';
 
 interface SubjectModalProps {
   subject: Subject | null;
@@ -85,8 +86,10 @@ export const SubjectModal: React.FC<SubjectModalProps> = ({
 
             <div className="flex items-center gap-2 pt-1 text-xs text-amber-200">
               <UserCheck className="w-4 h-4 text-amber-400" />
-              <span>الأستاذ المشرف: <strong className="text-white">{subject.professor}</strong></span>
-              {subject.professorTitle && <span className="text-slate-400">({subject.professorTitle})</span>}
+              <span>
+                {getProfessorCreditLabel(subject.professor, subject.professorTitle)}{' '}
+                <strong className="text-white">{subject.professor}</strong>
+              </span>
             </div>
           </div>
 
@@ -148,9 +151,9 @@ export const SubjectModal: React.FC<SubjectModalProps> = ({
                         )}
                       </div>
 
-                      {lesson.researcherStudent && (
+                      {hasValidResearcherName(lesson.researcherStudent) && (
                         <p className="text-xs text-slate-500">
-                          الباحث(ة): <strong className="text-slate-700 dark:text-slate-300">{lesson.researcherStudent}</strong>
+                          إعداد: <strong className="text-slate-700 dark:text-slate-300">{lesson.researcherStudent}</strong>
                         </p>
                       )}
 
