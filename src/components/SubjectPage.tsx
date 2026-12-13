@@ -66,7 +66,7 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
   onUpdateLesson,
   onUpdateSemesters
 }) => {
-  const { progress, canEditCurriculum } = useAuth();
+  const { progress, user, canEditCurriculum, canAddSubjectOrActivity, requiresSupervisorApproval } = useAuth();
   const { isRtl } = useLanguage();
 
   // Local Subject and Lessons state for immediate updates
@@ -231,6 +231,7 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
           : customSlug)
       : slugifyLessonId(newLesTitle.trim(), existingIds);
 
+    const now = new Date().toISOString();
     const newLes: Lesson = {
       id: lessonId,
       subjectId: currentSubject.id,
@@ -249,7 +250,11 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
       pdfs: [],
       videos: [],
       audios: [],
-      quiz: []
+      quiz: [],
+      approvalStatus: requiresSupervisorApproval ? 'pending' : 'approved',
+      submittedByUserId: requiresSupervisorApproval && user ? user.id : undefined,
+      submittedByName: requiresSupervisorApproval && user ? `${user.firstName} ${user.lastName}`.trim() : undefined,
+      submittedAt: requiresSupervisorApproval ? now : undefined
     };
 
     const updatedLessons = [...currentLessons, newLes];
@@ -267,7 +272,11 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
     setNewLesSummary('');
     setNewLesResearcher('');
     setIsAddLessonOpen(false);
-    showToast('تمت إضافة المحور/الدرس الجديد بنجاح');
+    showToast(
+      requiresSupervisorApproval
+        ? 'تمت إضافة الدرس وإرساله إلى قائمة انتظار تأكيد المشرف العام'
+        : 'تمت إضافة المحور/الدرس الجديد بنجاح'
+    );
   };
 
   const handleConfirmDeleteLesson = async () => {
@@ -511,7 +520,7 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
               </p>
             </div>
 
-            {canEditCurriculum && (
+            {canAddSubjectOrActivity && (
               <button
                 type="button"
                 onClick={() => {
@@ -556,10 +565,15 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
                     </div>
 
                     <div className="space-y-1.5 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-base font-bold text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
                           {lesson.title}
                         </h3>
+                        {lesson.approvalStatus === 'pending' && (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 px-2 py-0.5 rounded-full font-bold">
+                            بانتظار تأكيد المشرف
+                          </span>
+                        )}
                         {isComp && (
                           <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950 px-2.5 py-0.5 rounded-full font-bold">
                             <CheckCircle2 className="w-3.5 h-3.5" />

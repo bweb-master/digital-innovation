@@ -8,7 +8,7 @@ import {
   isFullDashboardRootEmail,
   timingSafeEqualStr,
 } from '../../src/utils/passwordCrypto';
-import type { Semester, User, UserRole, PlatformInfo, StudentProgress, LessonComment, StudentResearcher } from '../../src/types';
+import type { Semester, User, UserRole, PlatformInfo, StudentProgress, LessonComment, StudentResearcher, AssistantPublishMode, Subject, Lesson } from '../../src/types';
 
 // Minimal Cloudflare Workers / D1 TypeScript definitions so tsc --noEmit passes cleanly
 interface D1Result<T = Record<string, unknown>> {
@@ -47,6 +47,7 @@ interface StoredUserRow {
   password_hash: string;
   role: UserRole;
   assigned_roles: string;
+  publish_mode?: AssistantPublishMode;
   student_id: string | null;
   phone: string | null;
   bio: string | null;
@@ -62,6 +63,10 @@ function jsonResponse(data: unknown, status = 200): Response {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+function normalizePublishMode(val?: string | null): AssistantPublishMode {
+  return val === 'requires_approval' ? 'requires_approval' : 'direct';
 }
 
 function sanitizeUser(row: StoredUserRow): User {
@@ -80,6 +85,7 @@ function sanitizeUser(row: StoredUserRow): User {
     email: row.email,
     role: row.role,
     assignedRoles,
+    publishMode: normalizePublishMode(row.publish_mode),
     studentId: row.student_id || undefined,
     phone: row.phone || undefined,
     bio: row.bio || undefined,
@@ -87,12 +93,158 @@ function sanitizeUser(row: StoredUserRow): User {
   };
 }
 
+function isSupervisorUser(u?: User | null): boolean {
+  if (!u) return false;
+  return u.role === 'مشرف' || isRootSupervisorEmail(u.email);
+}
+
+function hasAnyStaffPermission(u: User | null | undefined, allowedPerms: string[]): boolean {
+  if (!u) return false;
+  if (isSupervisorUser(u)) return true;
+  if (u.role !== 'مساعد') return false;
+  const roles = Array.isArray(u.assignedRoles) ? u.assignedRoles : [];
+  return allowedPerms.some((p) => roles.includes(p));
+}
+
+function filterVisibleSemesters(all: Semester[], authUser?: User | null): Semester[] {
+  if (authUser && isSupervisorUser(authUser)) return all;
+  return all.map((sem) => ({
+    ...sem,
+    subjects: (sem.subjects || [])
+      .filter((sub) => sub.approvalStatus !== 'pending' || (authUser && sub.submittedByUserId === authUser.id))
+      .map((sub) => ({
+        ...sub,
+        lessons: (sub.lessons || []).filter(
+          (les) => les.approvalStatus !== 'pending' || (authUser && les.submittedByUserId === authUser.id)
+        ),
+      })),
+  }));
+}
+
+function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authUser: User): Semester[] {
+  let fullIncoming = incoming;
+  if (incoming.length < 4) {
+    fullIncoming = initialSemesters.map((base) => {
+      const inc = incoming.find((s) => s.id === base.id);
+      if (inc) return inc;
+      const cur = current.find((s) => s.id === base.id);
+      return cur || base;
+    });
+  }
+
+  if (isSupervisorUser(authUser)) {
+    return fullIncoming;
+  }
+
+  const now = new Date().toISOString();
+  const requiresApproval = authUser.publishMode === 'requires_approval';
+  const canEditExisting = hasAnyStaffPermission(authUser, ['edit_curriculum']);
+  const submitterName = `${authUser.firstName} ${authUser.lastName}`.trim();
+
+  const curSubMap = new Map<string, Subject>();
+  const curLessonMap = new Map<string, Lesson>();
+  for (const sem of current) {
+    for (const sub of sem.subjects || []) {
+      curSubMap.set(sub.id, sub);
+      for (const les of sub.lessons || []) {
+        curLessonMap.set(les.id, les);
+      }
+    }
+  }
+
+  return fullIncoming.map((incSem) => {
+    const curSem = current.find((s) => s.id === incSem.id);
+    const incSubIds = new Set((incSem.subjects || []).map((s) => s.id));
+
+    const processedSubjects: Subject[] = (incSem.subjects || []).map((sub) => {
+      const existingSub = curSubMap.get(sub.id);
+      const processedLessons: Lesson[] = (sub.lessons || []).map((les) => {
+        const existingLes = curLessonMap.get(les.id);
+        if (existingLes) {
+          return {
+            ...les,
+            approvalStatus: existingLes.approvalStatus,
+            submittedByUserId: existingLes.submittedByUserId,
+            submittedByName: existingLes.submittedByName,
+            submittedAt: existingLes.submittedAt,
+          };
+        }
+        return requiresApproval
+          ? {
+              ...les,
+              approvalStatus: 'pending',
+              submittedByUserId: authUser.id,
+              submittedByName: submitterName,
+              submittedAt: now,
+            }
+          : { ...les, approvalStatus: 'approved' };
+      });
+
+      // Preserve existing lessons deleted by non-edit_curriculum assistant or pending lessons belonging to others
+      if (existingSub) {
+        const incLessonIds = new Set(processedLessons.map((l) => l.id));
+        for (const oldLes of existingSub.lessons || []) {
+          if (!incLessonIds.has(oldLes.id)) {
+            const isOthersPending = oldLes.approvalStatus === 'pending' && oldLes.submittedByUserId !== authUser.id;
+            if (isOthersPending || !canEditExisting) {
+              processedLessons.push(oldLes);
+            }
+          }
+        }
+        return {
+          ...sub,
+          approvalStatus: existingSub.approvalStatus,
+          submittedByUserId: existingSub.submittedByUserId,
+          submittedByName: existingSub.submittedByName,
+          submittedAt: existingSub.submittedAt,
+          lessons: processedLessons,
+        };
+      }
+
+      const finalNewSubLessons = requiresApproval
+        ? processedLessons.map((l) => ({
+            ...l,
+            approvalStatus: 'pending' as const,
+            submittedByUserId: authUser.id,
+            submittedByName: submitterName,
+            submittedAt: now,
+          }))
+        : processedLessons;
+
+      return requiresApproval
+        ? {
+            ...sub,
+            approvalStatus: 'pending',
+            submittedByUserId: authUser.id,
+            submittedByName: submitterName,
+            submittedAt: now,
+            lessons: finalNewSubLessons,
+          }
+        : { ...sub, approvalStatus: 'approved', lessons: finalNewSubLessons };
+    });
+
+    // Preserve other users' pending subjects (and approved subjects if assistant lacks edit_curriculum)
+    if (curSem) {
+      for (const oldSub of curSem.subjects || []) {
+        if (!incSubIds.has(oldSub.id)) {
+          const isOthersPending = oldSub.approvalStatus === 'pending' && oldSub.submittedByUserId !== authUser.id;
+          if (isOthersPending || !canEditExisting) {
+            processedSubjects.push(oldSub);
+          }
+        }
+      }
+    }
+
+    return { ...incSem, subjects: processedSubjects };
+  });
+}
+
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS platform_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS platform_backups (id INTEGER PRIMARY KEY AUTOINCREMENT, entity_key TEXT NOT NULL, snapshot TEXT NOT NULL, created_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, first_name TEXT NOT NULL, last_name TEXT NOT NULL, gender TEXT NOT NULL DEFAULT 'ذكر', email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'طالب', assigned_roles TEXT NOT NULL DEFAULT '[]', student_id TEXT, phone TEXT, bio TEXT, created_at TEXT NOT NULL, updated_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, first_name TEXT NOT NULL, last_name TEXT NOT NULL, gender TEXT NOT NULL DEFAULT 'ذكر', email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'طالب', assigned_roles TEXT NOT NULL DEFAULT '[]', publish_mode TEXT NOT NULL DEFAULT 'direct', student_id TEXT, phone TEXT, bio TEXT, created_at TEXT NOT NULL, updated_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS student_progress (user_id TEXT PRIMARY KEY, completed_lesson_ids TEXT NOT NULL DEFAULT '[]', last_lesson_id TEXT, last_subject_id TEXT, quiz_scores TEXT NOT NULL DEFAULT '{}', downloaded_pdfs TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS student_progress (user_id TEXT PRIMARY KEY, completed_lesson_ids TEXT NOT NULL DEFAULT '[]', visited_lesson_ids TEXT NOT NULL DEFAULT '[]', last_lesson_id TEXT, last_subject_id TEXT, quiz_scores TEXT NOT NULL DEFAULT '{}', downloaded_pdfs TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS lesson_comments (id TEXT PRIMARY KEY, lesson_id TEXT NOT NULL, user_id TEXT, user_name TEXT NOT NULL, user_role TEXT NOT NULL, content TEXT NOT NULL, rating INTEGER NOT NULL DEFAULT 5, created_at TEXT NOT NULL)`,
 ];
 
@@ -100,6 +252,12 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
   for (const stmt of SCHEMA_STATEMENTS) {
     await db.prepare(stmt).run();
   }
+  try {
+    await db.prepare(`ALTER TABLE users ADD COLUMN publish_mode TEXT NOT NULL DEFAULT 'direct'`).run();
+  } catch {}
+  try {
+    await db.prepare(`ALTER TABLE student_progress ADD COLUMN visited_lesson_ids TEXT NOT NULL DEFAULT '[]'`).run();
+  } catch {}
 
   const now = new Date().toISOString();
 
@@ -567,13 +725,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const allowedRole: UserRole =
       input.role === 'مشرف' || input.role === 'مساعد' || input.role === 'طالب' ? input.role : 'طالب';
     const assignedRoles = allowedRole === 'مساعد' && Array.isArray(input.assignedRoles) ? input.assignedRoles : [];
+    const publishMode: AssistantPublishMode = allowedRole === 'مساعد' ? normalizePublishMode(input.publishMode) : 'direct';
     const now = new Date().toISOString();
 
     if (existing) {
       const pwHash = rawPassword.length >= 6 ? await hashPassword(rawPassword) : existing.password_hash;
       await db
         .prepare(
-          `UPDATE users SET first_name = ?, last_name = ?, gender = ?, password_hash = ?, role = ?, assigned_roles = ?, updated_at = ?
+          `UPDATE users SET first_name = ?, last_name = ?, gender = ?, password_hash = ?, role = ?, assigned_roles = ?, publish_mode = ?, updated_at = ?
            WHERE id = ?`
         )
         .bind(
@@ -583,6 +742,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           pwHash,
           allowedRole,
           JSON.stringify(assignedRoles),
+          publishMode,
           now,
           existing.id
         )
@@ -596,8 +756,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const studentId = allowedRole === 'مشرف' ? 'ADMIN-SDI-01' : `M-${Math.floor(1000 + Math.random() * 9000)}`;
     await db
       .prepare(
-        `INSERT INTO users (id, first_name, last_name, gender, email, password_hash, role, assigned_roles, student_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO users (id, first_name, last_name, gender, email, password_hash, role, assigned_roles, publish_mode, student_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         id,
@@ -608,6 +768,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         pwHash,
         allowedRole,
         JSON.stringify(assignedRoles),
+        publishMode,
         studentId,
         now,
         now
@@ -631,7 +792,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       return jsonResponse({ error: 'لا يمكن تعديل صلاحيات المشرف الرئيسي المحمي' }, 403);
     }
 
-    const body = await readJsonBody<{ role?: UserRole; assignedRoles?: string[] }>(request);
+    const body = await readJsonBody<{ role?: UserRole; assignedRoles?: string[]; publishMode?: AssistantPublishMode }>(request);
     const nextRole: UserRole =
       body?.role === 'مشرف' || body?.role === 'مساعد' || body?.role === 'طالب' ? body.role : target.role;
     const nextAssigned =
@@ -640,10 +801,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         : Array.isArray(body?.assignedRoles)
         ? body.assignedRoles
         : JSON.parse(target.assigned_roles || '[]');
+    const nextPublishMode: AssistantPublishMode =
+      nextRole === 'مساعد'
+        ? (body?.publishMode ? normalizePublishMode(body.publishMode) : normalizePublishMode(target.publish_mode))
+        : 'direct';
 
     await db
-      .prepare('UPDATE users SET role = ?, assigned_roles = ?, updated_at = ? WHERE id = ?')
-      .bind(nextRole, JSON.stringify(nextAssigned), new Date().toISOString(), targetId)
+      .prepare('UPDATE users SET role = ?, assigned_roles = ?, publish_mode = ?, updated_at = ? WHERE id = ?')
+      .bind(nextRole, JSON.stringify(nextAssigned), nextPublishMode, new Date().toISOString(), targetId)
       .run();
 
     const updated = await db.prepare('SELECT * FROM users WHERE id = ?').bind(targetId).first<StoredUserRow>();
@@ -703,21 +868,27 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   // 8. Semesters & Curriculum
   if (pathname === '/api/semesters' && method === 'GET') {
+    const auth = await authenticateRequest(request, db);
     const semesters = await getSemestersFromD1(db);
-    return jsonResponse({ semesters });
+    return jsonResponse({ semesters: filterVisibleSemesters(semesters, auth?.user) });
   }
 
   if (pathname === '/api/semesters' && method === 'PUT') {
     const auth = await authenticateRequest(request, db);
-    if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-      return jsonResponse({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المعتمدين فقط' }, 403);
+    if (!auth || !hasAnyStaffPermission(auth.user, ['edit_curriculum', 'add_subject_or_activity', 'manage_media', 'manage_pdfs', 'manage_quizzes'])) {
+      return jsonResponse({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المصرح لهم فقط' }, 403);
     }
     const body = await readJsonBody<{ data?: Semester[] }>(request);
     if (!body || !Array.isArray(body.data)) {
       return jsonResponse({ error: 'بيانات المقررات غير صالحة' }, 400);
     }
-    const saved = await saveSemestersToD1(db, body.data);
-    return jsonResponse({ semesters: saved, message: 'تم حفظ التعديلات في قاعدة بيانات Cloudflare D1 مع نسخة احتياطية تلقائية ✅' });
+    const current = await getSemestersFromD1(db);
+    const sanitizedIncoming = mergeSemestersWithRBAC(current, body.data, auth.user);
+    const saved = await saveSemestersToD1(db, sanitizedIncoming);
+    const msg = !isSupervisorUser(auth.user) && auth.user.publishMode === 'requires_approval'
+      ? 'تم حفظ الإضافة في قائمة انتظار تأكيد المشرف العام بنجاح ✅'
+      : 'تم حفظ التعديلات في قاعدة بيانات Cloudflare D1 مع نسخة احتياطية تلقائية ✅';
+    return jsonResponse({ semesters: filterVisibleSemesters(saved, auth.user), message: msg });
   }
 
   // 9. Platform Info & Researchers
@@ -728,23 +899,26 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   if (pathname === '/api/platform-info' && method === 'PUT') {
     const auth = await authenticateRequest(request, db);
-    if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-      return jsonResponse({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المعتمدين فقط' }, 403);
+    if (!auth || !hasAnyStaffPermission(auth.user, ['manage_platform_settings', 'manage_researchers'])) {
+      return jsonResponse({ error: 'صلاحية تعديل إعدادات المنصة مخصصة للمشرفين والمساعدين المصرح لهم فقط' }, 403);
     }
     const body = await readJsonBody<{ data?: Partial<PlatformInfo> }>(request);
     if (!body || !body.data || typeof body.data !== 'object') {
       return jsonResponse({ error: 'بيانات المنصة غير صالحة' }, 400);
     }
     const current = await getPlatformInfoFromD1(db);
-    const merged: PlatformInfo = { ...current, ...body.data };
+    const canManagePlatform = hasAnyStaffPermission(auth.user, ['manage_platform_settings']);
+    const merged: PlatformInfo = canManagePlatform
+      ? { ...current, ...body.data }
+      : { ...current, researchers: Array.isArray(body.data.researchers) ? body.data.researchers : current.researchers };
     const saved = await savePlatformInfoToD1(db, merged);
     return jsonResponse({ platformInfo: saved, message: 'تم حفظ بيانات المنصة في قاعدة بيانات Cloudflare D1 بنجاح ✅' });
   }
 
   if (pathname === '/api/researchers' && method === 'POST') {
     const auth = await authenticateRequest(request, db);
-    if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-      return jsonResponse({ error: 'غير مصرح بالتعديل' }, 403);
+    if (!auth || !hasAnyStaffPermission(auth.user, ['manage_researchers'])) {
+      return jsonResponse({ error: 'غير مصرح بإدارة بطاقات الباحثين' }, 403);
     }
     const body = await readJsonBody<{ researcher?: Partial<StudentResearcher> }>(request);
     if (!body?.researcher?.name) return jsonResponse({ error: 'اسم الطالب(ة) الباحث(ة) مطلوب' }, 400);
@@ -766,8 +940,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const researcherMatch = pathname.match(/^\/api\/researchers\/([^/]+)$/);
   if (researcherMatch && (method === 'PUT' || method === 'DELETE')) {
     const auth = await authenticateRequest(request, db);
-    if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-      return jsonResponse({ error: 'غير مصرح بالتعديل' }, 403);
+    if (!auth || !hasAnyStaffPermission(auth.user, ['manage_researchers'])) {
+      return jsonResponse({ error: 'غير مصرح بإدارة بطاقات الباحثين' }, 403);
     }
     const resId = decodeURIComponent(researcherMatch[1]);
     const info = await getPlatformInfoFromD1(db);
@@ -897,7 +1071,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   // 12. Student Progress (Authenticated self or supervisor)
   const progressMatch = pathname.match(/^\/api\/progress\/([^/]+)$/);
-  if (progressMatch && method === 'GET' && !['toggle-lesson', 'quiz-result'].includes(progressMatch[1])) {
+  if (progressMatch && method === 'GET' && !['toggle-lesson', 'quiz-result', 'track'].includes(progressMatch[1])) {
     const auth = await authenticateRequest(request, db);
     const userId = decodeURIComponent(progressMatch[1]);
     if (!auth || (auth.user.id !== userId && !isFullDashboardRootEmail(auth.user.email))) {
@@ -910,6 +1084,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       .first<{
         user_id: string;
         completed_lesson_ids: string;
+        visited_lesson_ids?: string;
         last_lesson_id: string | null;
         last_subject_id: string | null;
         quiz_scores: string;
@@ -917,10 +1092,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         updated_at: string;
       }>();
 
+    const completedIds = row ? JSON.parse(row.completed_lesson_ids || '[]') : [];
+    const visitedIds = row?.visited_lesson_ids ? JSON.parse(row.visited_lesson_ids) : [...completedIds];
     const progress: StudentProgress = row
       ? {
           userId: row.user_id,
-          completedLessonIds: JSON.parse(row.completed_lesson_ids || '[]'),
+          completedLessonIds: completedIds,
+          visitedLessonIds: visitedIds,
           lastLessonId: row.last_lesson_id || undefined,
           lastSubjectId: row.last_subject_id || undefined,
           quizScores: JSON.parse(row.quiz_scores || '{}'),
@@ -930,6 +1108,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       : {
           userId,
           completedLessonIds: [],
+          visitedLessonIds: [],
           quizScores: {},
           downloadedPdfs: [],
           updatedAt: new Date().toISOString(),
@@ -948,20 +1127,25 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const userId = auth.user.id;
     const row = await db.prepare('SELECT * FROM student_progress WHERE user_id = ?').bind(userId).first<Record<string, string>>();
     const completed: string[] = row ? JSON.parse(row.completed_lesson_ids || '[]') : [];
+    const visited: string[] = row?.visited_lesson_ids ? JSON.parse(row.visited_lesson_ids) : [...completed];
     const quizScores = row ? JSON.parse(row.quiz_scores || '{}') : {};
     const downloadedPdfs = row ? JSON.parse(row.downloaded_pdfs || '[]') : [];
 
     const nextCompleted = completed.includes(body.lessonId)
       ? completed.filter((id) => id !== body.lessonId)
       : [...completed, body.lessonId];
+    if (!visited.includes(body.lessonId)) {
+      visited.push(body.lessonId);
+    }
 
     const now = new Date().toISOString();
     await db
       .prepare(
-        `INSERT INTO student_progress (user_id, completed_lesson_ids, last_lesson_id, last_subject_id, quiz_scores, downloaded_pdfs, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, last_lesson_id, last_subject_id, quiz_scores, downloaded_pdfs, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
            completed_lesson_ids = excluded.completed_lesson_ids,
+           visited_lesson_ids = excluded.visited_lesson_ids,
            last_lesson_id = excluded.last_lesson_id,
            last_subject_id = excluded.last_subject_id,
            updated_at = excluded.updated_at`
@@ -969,6 +1153,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       .bind(
         userId,
         JSON.stringify(nextCompleted),
+        JSON.stringify(visited),
         body.lessonId,
         body.subjectId || row?.last_subject_id || null,
         JSON.stringify(quizScores),
@@ -981,6 +1166,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       progress: {
         userId,
         completedLessonIds: nextCompleted,
+        visitedLessonIds: visited,
         lastLessonId: body.lessonId,
         lastSubjectId: body.subjectId || row?.last_subject_id || undefined,
         quizScores,
@@ -1002,6 +1188,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const userId = auth.user.id;
     const row = await db.prepare('SELECT * FROM student_progress WHERE user_id = ?').bind(userId).first<Record<string, string>>();
     const completed: string[] = row ? JSON.parse(row.completed_lesson_ids || '[]') : [];
+    const visited: string[] = row?.visited_lesson_ids ? JSON.parse(row.visited_lesson_ids) : [...completed];
     const quizScores: Record<string, number> = row ? JSON.parse(row.quiz_scores || '{}') : {};
     const downloadedPdfs = row ? JSON.parse(row.downloaded_pdfs || '[]') : [];
 
@@ -1009,24 +1196,83 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (body.score >= 60 && !completed.includes(body.lessonId)) {
       completed.push(body.lessonId);
     }
+    if (!visited.includes(body.lessonId)) {
+      visited.push(body.lessonId);
+    }
 
     const now = new Date().toISOString();
     await db
       .prepare(
-        `INSERT INTO student_progress (user_id, completed_lesson_ids, quiz_scores, downloaded_pdfs, updated_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, quiz_scores, downloaded_pdfs, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
            completed_lesson_ids = excluded.completed_lesson_ids,
+           visited_lesson_ids = excluded.visited_lesson_ids,
            quiz_scores = excluded.quiz_scores,
            updated_at = excluded.updated_at`
       )
-      .bind(userId, JSON.stringify(completed), JSON.stringify(quizScores), JSON.stringify(downloadedPdfs), now)
+      .bind(userId, JSON.stringify(completed), JSON.stringify(visited), JSON.stringify(quizScores), JSON.stringify(downloadedPdfs), now)
       .run();
 
     return jsonResponse({
       progress: {
         userId,
         completedLessonIds: completed,
+        visitedLessonIds: visited,
+        quizScores,
+        downloadedPdfs,
+        updatedAt: now,
+      },
+    });
+  }
+
+  if (pathname === '/api/progress/track' && method === 'POST') {
+    const auth = await authenticateRequest(request, db);
+    if (!auth) return jsonResponse({ error: 'يرجى تسجيل الدخول' }, 401);
+
+    const body = await readJsonBody<{ lessonId?: string; subjectId?: string; pdfId?: string }>(request);
+    if (!body?.lessonId && !body?.pdfId) {
+      return jsonResponse({ error: 'المعلومات غير مكتملة' }, 400);
+    }
+
+    const userId = auth.user.id;
+    const row = await db.prepare('SELECT * FROM student_progress WHERE user_id = ?').bind(userId).first<Record<string, string>>();
+    const completed: string[] = row ? JSON.parse(row.completed_lesson_ids || '[]') : [];
+    const visited: string[] = row?.visited_lesson_ids ? JSON.parse(row.visited_lesson_ids) : [...completed];
+    const quizScores: Record<string, number> = row ? JSON.parse(row.quiz_scores || '{}') : {};
+    const downloadedPdfs: string[] = row ? JSON.parse(row.downloaded_pdfs || '[]') : [];
+
+    if (body.lessonId && !visited.includes(body.lessonId)) {
+      visited.push(body.lessonId);
+    }
+    if (body.pdfId && !downloadedPdfs.includes(body.pdfId)) {
+      downloadedPdfs.push(body.pdfId);
+    }
+    const nextLessonId = body.lessonId || row?.last_lesson_id || null;
+    const nextSubjectId = body.subjectId || row?.last_subject_id || null;
+    const now = new Date().toISOString();
+
+    await db
+      .prepare(
+        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, last_lesson_id, last_subject_id, quiz_scores, downloaded_pdfs, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           visited_lesson_ids = excluded.visited_lesson_ids,
+           last_lesson_id = excluded.last_lesson_id,
+           last_subject_id = excluded.last_subject_id,
+           downloaded_pdfs = excluded.downloaded_pdfs,
+           updated_at = excluded.updated_at`
+      )
+      .bind(userId, JSON.stringify(completed), JSON.stringify(visited), nextLessonId, nextSubjectId, JSON.stringify(quizScores), JSON.stringify(downloadedPdfs), now)
+      .run();
+
+    return jsonResponse({
+      progress: {
+        userId,
+        completedLessonIds: completed,
+        visitedLessonIds: visited,
+        lastLessonId: nextLessonId || undefined,
+        lastSubjectId: nextSubjectId || undefined,
         quizScores,
         downloadedPdfs,
         updatedAt: now,
@@ -1036,7 +1282,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   // 13. Stats & Search
   if (pathname === '/api/stats' && method === 'GET') {
-    const semesters = await getSemestersFromD1(db);
+    const semesters = filterVisibleSemesters(await getSemestersFromD1(db), null);
     const stuCnt = await db
       .prepare(`SELECT COUNT(*) as cnt FROM users WHERE role IN ('طالب', 'عادي')`)
       .first<{ cnt: number }>();
@@ -1072,7 +1318,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const q = (url.searchParams.get('q') || '').trim().toLowerCase();
     if (!q) return jsonResponse({ results: [] });
 
-    const semesters = await getSemestersFromD1(db);
+    const auth = await authenticateRequest(request, db);
+    const semesters = filterVisibleSemesters(await getSemestersFromD1(db), auth?.user);
     const results: unknown[] = [];
 
     for (const sem of semesters) {

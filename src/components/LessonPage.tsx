@@ -32,7 +32,6 @@ import {
   Download, 
   Eye, 
   Play, 
-  Send, 
   Star, 
   Quote, 
   RefreshCw, 
@@ -53,7 +52,8 @@ import {
   Copy,
   Home,
   FileSpreadsheet,
-  FileCheck
+  FileCheck,
+  Menu
 } from 'lucide-react';
 
 interface LessonPageProps {
@@ -87,15 +87,28 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   onUpdateLesson,
   onUpdateSemesters
 }) => {
-  const { user, progress, toggleLessonCompleted, submitQuizScore, canEditCurriculum, getAuthHeaders } = useAuth();
+  const {
+    user,
+    progress,
+    toggleLessonCompleted,
+    submitQuizScore,
+    canEditCurriculum,
+    canManagePdfs,
+    canManageMedia,
+    canManageQuizzes,
+    recordLessonVisited,
+    getAuthHeaders
+  } = useAuth();
   const { t, isRtl } = useLanguage();
 
   const [currentLesson, setCurrentLesson] = useState<Lesson>(lesson);
   const [currentSubject, setCurrentSubject] = useState<Subject>(subject);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [showMobileCornerMenu, setShowMobileCornerMenu] = useState(false);
 
   useEffect(() => {
     setCurrentLesson(lesson);
+    setShowMobileCornerMenu(false);
   }, [lesson]);
 
   useEffect(() => {
@@ -899,13 +912,6 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   const [quizSubmitted, setQuizSubmitted] = useState<boolean>(false);
   const [quizScore, setQuizScore] = useState<number | null>(null);
 
-  // AI Assistant state
-  const [aiQuestion, setAiQuestion] = useState('');
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiMessages, setAiMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
-  const [aiSummary, setAiSummary] = useState<string>('');
-  const [summaryLoading, setSummaryLoading] = useState(false);
-
   // Comments state
   const [comments, setComments] = useState<LessonComment[]>([]);
   const [newComment, setNewComment] = useState('');
@@ -919,6 +925,13 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   const prevLesson = currentIndex > 0 ? subject.lessons[currentIndex - 1] : null;
   const nextLesson = currentIndex < subject.lessons.length - 1 ? subject.lessons[currentIndex + 1] : null;
 
+  // Record lesson visit in user/guest progress
+  useEffect(() => {
+    if (lesson?.id && subject?.id) {
+      recordLessonVisited(lesson.id, subject.id);
+    }
+  }, [lesson?.id, subject?.id, recordLessonVisited]);
+
   // Initialize accordions
   useEffect(() => {
     if (lesson?.sections) {
@@ -930,7 +943,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
     }
   }, [lesson]);
 
-  // Fetch comments & AI intro
+  // Fetch comments
   useEffect(() => {
     fetch(`/api/lessons/${lesson.id}/comments`)
       .then(res => res.json())
@@ -938,14 +951,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
         if (data.comments) setComments(data.comments);
       })
       .catch(() => {});
-
-    setAiMessages([
-      {
-        role: 'assistant',
-        text: `السلام عليكم ورحمة الله وبركاته، مرحباً بك يا ${user?.firstName || 'طالب العلم'}. أنا المساعد الأكاديمي الذكي المخصص لدرس "${lesson.title}". يمكنك سؤالي عن التأصيل الفقهي، أو القواعد الأصولية، أو الربط بالخوارزميات والذكاء الاصطناعي.`
-      }
-    ]);
-  }, [lesson, user]);
+  }, [lesson]);
 
   const toggleSection = (id: string) => {
     setOpenSections(prev => ({ ...prev, [id]: !prev[id] }));
@@ -997,64 +1003,6 @@ export const LessonPage: React.FC<LessonPageProps> = ({
     setQuizScore(null);
   };
 
-  const handleAskAI = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!aiQuestion.trim() || aiLoading) return;
-
-    const query = aiQuestion.trim();
-    setAiMessages(prev => [...prev, { role: 'user', text: query }]);
-    setAiQuestion('');
-    setAiLoading(true);
-
-    try {
-      const res = await fetch('/api/ai/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: query,
-          contextLessonTitle: lesson.title,
-          contextSubjectTitle: subject.title
-        })
-      });
-      const data = await res.json();
-      setAiMessages(prev => [...prev, { role: 'assistant', text: data.answer }]);
-    } catch {
-      setAiMessages(prev => [
-        ...prev,
-        {
-          role: 'assistant',
-          text: 'عذراً، حدث خطأ مؤقت في الاتصال بالمساعد الذكي. يرجى إعادة المحاولة بعد لحظات.'
-        }
-      ]);
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const handleGenerateSummary = async () => {
-    if (summaryLoading) return;
-    setSummaryLoading(true);
-
-    const fullContent = lesson.sections.map(s => `${s.title}: ${s.body}`).join('\n\n');
-
-    try {
-      const res = await fetch('/api/ai/summarize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          lessonTitle: lesson.title,
-          lessonContent: fullContent
-        })
-      });
-      const data = await res.json();
-      setAiSummary(data.summary);
-    } catch {
-      setAiSummary('تعذر توليد الملخص الآلي حالياً. يرجى المحاولة لاحقاً.');
-    } finally {
-      setSummaryLoading(false);
-    }
-  };
-
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newComment.trim() || commentSubmitting) return;
@@ -1083,11 +1031,11 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   };
 
   return (
-    <div className="py-8 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors animate-in fade-in duration-200">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+    <div className="py-0 md:py-8 bg-white dark:bg-slate-950 md:bg-slate-50 min-h-screen transition-colors animate-in fade-in duration-200">
+      <div className="max-w-7xl mx-auto px-0 md:px-6 lg:px-8 space-y-0 md:space-y-8">
         
-        {/* Clickable Interactive Breadcrumb Navigation & Top Action Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        {/* Clickable Interactive Breadcrumb Navigation & Top Action Bar (Desktop only; consolidated in floating corner menu on mobile) */}
+        <div className="hidden md:flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <nav className="flex items-center flex-wrap gap-1.5 sm:gap-2 text-xs p-2 bg-slate-200/80 dark:bg-slate-900 rounded-2xl px-3 border border-slate-300/60 dark:border-slate-800 shadow-xs max-w-full">
             <button 
               type="button"
@@ -1163,8 +1111,8 @@ export const LessonPage: React.FC<LessonPageProps> = ({
           </div>
         </div>
 
-        {/* Lesson Hero Banner */}
-        <div className="p-8 sm:p-10 rounded-3xl bg-slate-900 text-white border border-slate-800 shadow-2xl relative overflow-hidden">
+        {/* Lesson Hero Banner (Desktop only) */}
+        <div className="hidden md:block p-8 sm:p-10 rounded-3xl bg-slate-900 text-white border border-slate-800 shadow-2xl relative overflow-hidden">
           <div className="absolute inset-0 bg-islamic-pattern opacity-40 pointer-events-none" />
           <div className="absolute top-0 right-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
 
@@ -1259,8 +1207,8 @@ export const LessonPage: React.FC<LessonPageProps> = ({
           </div>
         </div>
 
-        {/* Tab Controls Bar */}
-        <div className="p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex items-center gap-2 overflow-x-auto shadow-sm">
+        {/* Tab Controls Bar (Desktop only; consolidated in corner menu on mobile) */}
+        <div className="hidden md:flex p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl items-center gap-2 overflow-x-auto shadow-sm">
           <button
             onClick={() => setActiveTab('content')}
             className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-colors whitespace-nowrap ${
@@ -1311,7 +1259,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
             <span>ملفات PDF ({lesson.pdfs.length})</span>
           </button>
 
-          {((currentLesson.quiz && currentLesson.quiz.length > 0) || canEditCurriculum) && (
+          {((currentLesson.quiz && currentLesson.quiz.length > 0) || canEditCurriculum || canManageQuizzes) && (
             <button
               onClick={() => setActiveTab('quiz')}
               className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-colors whitespace-nowrap ${
@@ -1338,8 +1286,25 @@ export const LessonPage: React.FC<LessonPageProps> = ({
           </button>
         </div>
 
-        {/* Large Page Content Area */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-10 shadow-sm space-y-8">
+        {/* Large Page Content Area (Fullscreen on Mobile) */}
+        <div className="bg-white dark:bg-slate-900 border-0 md:border border-slate-200 dark:border-slate-800 rounded-none md:rounded-3xl p-4 pb-24 sm:p-6 md:p-10 shadow-none md:shadow-sm space-y-6 md:space-y-8 min-h-screen md:min-h-0">
+
+          {/* Minimal Clean Mobile Lesson Title Header */}
+          <div className="md:hidden pb-4 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-600 dark:text-amber-400">
+              <span className="truncate">{currentSubject.title}</span>
+              <span className="font-mono bg-amber-500/10 px-2 py-0.5 rounded shrink-0">
+                الدرس {currentLesson.order}
+              </span>
+            </div>
+            <h1 className="text-xl font-black text-slate-900 dark:text-white leading-snug">
+              {currentLesson.title}
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {hasValidResearcherName(currentLesson.researcherStudent) ? `${currentLesson.researcherStudent} · ` : ''}
+              {getProfessorCreditLabel(currentSubject.professor, currentSubject.professorTitle)} {currentSubject.professor}
+            </p>
+          </div>
           
           {/* TAB 1: TEXT CONTENT */}
           {activeTab === 'content' && (
@@ -1505,7 +1470,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                   </p>
                 </div>
 
-                {canEditCurriculum && (
+                {(canEditCurriculum || canManagePdfs) && (
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
@@ -1556,7 +1521,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                           </button>
                         </div>
 
-                        {canEditCurriculum && (
+                        {(canEditCurriculum || canManagePdfs) && (
                           <div className="flex items-center justify-end gap-1.5 pt-1">
                             <button
                               type="button"
@@ -1600,7 +1565,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                   </p>
                 </div>
 
-                {canEditCurriculum && (
+                {(canEditCurriculum || canManageMedia) && (
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
@@ -1618,9 +1583,20 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                 audios={currentLesson.audios || []} 
                 defaultSpeaker={subject.professor} 
                 lessonTitle={currentLesson.title}
-                canEdit={canEditCurriculum}
+                canEdit={canEditCurriculum || canManageMedia}
                 onEditAudio={handleOpenEditAudio}
                 onDeleteAudio={handleDeleteAudio}
+                mobileNavigationItems={[
+                  { id: 'content', label: 'المحتوى النصي', active: false, onClick: () => setActiveTab('content') },
+                  { id: 'audios', label: `الصوتيات (${currentLesson.audios?.length || 0})`, active: true, onClick: () => setActiveTab('audios') },
+                  { id: 'videos', label: `المرئيات (${currentLesson.videos.length})`, active: false, onClick: () => setActiveTab('videos') },
+                  { id: 'pdfs', label: `ملفات PDF (${currentLesson.pdfs.length})`, active: false, onClick: () => setActiveTab('pdfs') },
+                  ...((currentLesson.quiz && currentLesson.quiz.length > 0) || canEditCurriculum || canManageQuizzes
+                    ? [{ id: 'quiz', label: `الاختبار (${currentLesson.quiz?.length || 0})`, active: false, onClick: () => setActiveTab('quiz') }]
+                    : []),
+                  { id: 'discussions', label: `المناقشات (${comments.length})`, active: false, onClick: () => setActiveTab('discussions') }
+                ]}
+                onExitMobileAudio={() => setActiveTab('content')}
               />
             </div>
           )}
@@ -1639,7 +1615,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                   </p>
                 </div>
 
-                {canEditCurriculum && (
+                {(canEditCurriculum || canManageMedia) && (
                   <button
                     type="button"
                     onClick={handleOpenAddVideo}
@@ -1721,7 +1697,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                           )}
                         </div>
 
-                        {canEditCurriculum && (
+                        {(canEditCurriculum || canManageMedia) && (
                           <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                             <button
                               type="button"
@@ -1766,7 +1742,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {canEditCurriculum && (
+                  {(canEditCurriculum || canManageQuizzes) && (
                     <>
                       <button
                         type="button"
@@ -1829,7 +1805,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
               {(!currentLesson.quiz || currentLesson.quiz.length === 0) ? (
                 <div className="p-8 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800 space-y-3">
                   <p className="text-xs text-slate-500">لا توجد أسئلة مضافة في هذا الاختبار الأكاديمي حالياً.</p>
-                  {canEditCurriculum && (
+                  {(canEditCurriculum || canManageQuizzes) && (
                     <button
                       type="button"
                       onClick={handleOpenAddQuizQuestion}
@@ -1857,7 +1833,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                           </h4>
                         </div>
 
-                        {canEditCurriculum && (
+                        {(canEditCurriculum || canManageQuizzes) && (
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
@@ -2038,10 +2014,10 @@ export const LessonPage: React.FC<LessonPageProps> = ({
 
         </div>
 
-        {/* Previous & Next Lesson In-Page Navigation Bar */}
-        <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
+        {/* Previous & Next Lesson In-Page Navigation Bar (Desktop only; inside floating corner menu on mobile) */}
+        <div className="hidden md:block p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
           {/* Desktop view */}
-          <div className="hidden sm:flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-4">
             {prevLesson ? (
               <button
                 onClick={() => onSelectLesson(prevLesson)}
@@ -2073,43 +2049,187 @@ export const LessonPage: React.FC<LessonPageProps> = ({
               <span className="text-xs text-emerald-600 font-bold">نهاية المقرر</span>
             )}
           </div>
+        </div>
 
-          {/* Mobile phone view */}
-          <div className="flex sm:hidden flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              {prevLesson ? (
-                <button
-                  onClick={() => onSelectLesson(prevLesson)}
-                  className="flex-1 flex items-center justify-center gap-1.5 p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-bold"
-                >
-                  {isRtl ? <ChevronRightIcon className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
-                  <span>السابق</span>
-                </button>
-              ) : (
-                <span className="flex-1 text-center text-[11px] text-slate-400 py-2">بداية المقرر</span>
-              )}
+        {/* Consolidated Mobile Corner Navigation Button + Popover Menu (shown for non-audio views or empty audio tab; AudioPlayerSection provides its own fullscreen corner menu when audios exist) */}
+        {(activeTab !== 'audios' || !(currentLesson.audios && currentLesson.audios.length > 0)) && (
+          <div className="md:hidden">
+            {showMobileCornerMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-[58] bg-slate-950/50 backdrop-blur-xs"
+                  onClick={() => setShowMobileCornerMenu(false)}
+                />
+                <div className="fixed bottom-20 left-4 right-4 max-w-sm z-[60] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl p-4 space-y-3 animate-in slide-in-from-bottom-4 duration-150">
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate max-w-[230px]">
+                      {currentLesson.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileCornerMenu(false)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
 
-              {nextLesson ? (
-                <button
-                  onClick={() => onSelectLesson(nextLesson)}
-                  className="flex-1 flex items-center justify-center gap-1.5 p-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold"
-                >
-                  <span>التالي</span>
-                  {isRtl ? <ChevronLeft className="w-3.5 h-3.5" /> : <ChevronRightIcon className="w-3.5 h-3.5" />}
-                </button>
-              ) : (
-                <span className="flex-1 text-center text-[11px] text-emerald-600 font-bold py-2">نهاية المقرر</span>
-              )}
-            </div>
+                  {/* Lesson Tabs Switcher */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      { id: 'content' as const, label: '📝 المحتوى النصي' },
+                      { id: 'audios' as const, label: `🎧 صوتي (${currentLesson.audios?.length || 0})` },
+                      { id: 'videos' as const, label: `🎥 مرئي (${currentLesson.videos.length})` },
+                      { id: 'pdfs' as const, label: `📑 PDF (${currentLesson.pdfs.length})` },
+                      ...((currentLesson.quiz && currentLesson.quiz.length > 0) || canEditCurriculum || canManageQuizzes
+                        ? [{ id: 'quiz' as const, label: `❓ اختبار (${currentLesson.quiz?.length || 0})` }]
+                        : []),
+                      { id: 'discussions' as const, label: `💬 مناقشات (${comments.length})` }
+                    ].map(item => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setShowMobileCornerMenu(false);
+                        }}
+                        className={`px-2.5 py-2 rounded-xl text-[11px] font-bold text-start transition-colors cursor-pointer ${
+                          activeTab === item.id
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Quick Actions: Complete + Share */}
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await handleToggleComplete();
+                        setShowMobileCornerMenu(false);
+                      }}
+                      className={`px-2.5 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                        isCompleted
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isCompleted ? 'مكتمل بنجاح' : 'تحديد كمكتمل'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileCornerMenu(false);
+                        setShareModalOpen(true);
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>مشاركة الدرس</span>
+                    </button>
+                  </div>
+
+                  {/* Prev / Next */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!prevLesson}
+                      onClick={() => {
+                        if (prevLesson) {
+                          setShowMobileCornerMenu(false);
+                          onSelectLesson(prevLesson);
+                        }
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 disabled:opacity-40 text-slate-800 dark:text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <ChevronRightIcon className="w-3.5 h-3.5" />
+                      <span>الدرس السابق</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!nextLesson}
+                      onClick={() => {
+                        if (nextLesson) {
+                          setShowMobileCornerMenu(false);
+                          onSelectLesson(nextLesson);
+                        }
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-amber-500 disabled:opacity-40 text-slate-950 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <span>الدرس التالي</span>
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Back Hierarchy & Authorized Edit */}
+                  <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                    {canEditCurriculum && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileCornerMenu(false);
+                          handleOpenHeaderModal();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>تعديل بيانات وعنوان الدرس</span>
+                      </button>
+                    )}
+
+                    <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileCornerMenu(false);
+                          (onNavigateHome || onBackToSemesters || onBackToSubject)();
+                        }}
+                        className="px-2 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold cursor-pointer truncate"
+                      >
+                        الرئيسية
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileCornerMenu(false);
+                          (onBackToSemester || onBackToSubject)();
+                        }}
+                        className="px-2 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold cursor-pointer truncate"
+                      >
+                        {semester.title.split(':')[0]}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileCornerMenu(false);
+                          onBackToSubject();
+                        }}
+                        className="px-2 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 font-bold cursor-pointer truncate"
+                      >
+                        دروس المادة
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
 
             <button
-              onClick={onBackToSubject}
-              className="w-full text-center py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 border-t border-slate-100 dark:border-slate-800"
+              type="button"
+              onClick={() => setShowMobileCornerMenu(prev => !prev)}
+              className="fixed bottom-4 left-4 z-[61] w-12 h-12 rounded-2xl bg-slate-900 dark:bg-amber-500 text-amber-400 dark:text-slate-950 shadow-2xl border border-amber-500/40 flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
+              title="قائمة التنقل والخيارات"
             >
-              فهرس جميع دروس المقرر
+              {showMobileCornerMenu ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
-        </div>
+        )}
 
       </div>
 

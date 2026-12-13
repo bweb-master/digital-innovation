@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Semester, Subject, Lesson, PDFDocument, VideoItem } from '../types';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { AudioPlayerSection } from './AudioPlayerSection';
 import { resolveImageUrl } from '../utils/mediaUrl';
+import { getProfessorCreditLabel, hasValidResearcherName } from '../utils/shareLink';
 import confetti from 'canvas-confetti';
 import { 
   FileText, 
@@ -15,7 +16,9 @@ import {
   ArrowRight,
   ArrowLeft,
   ChevronRight,
-  ChevronLeft
+  ChevronLeft,
+  Menu,
+  X
 } from 'lucide-react';
 
 interface MobileCurriculumViewProps {
@@ -26,6 +29,7 @@ interface MobileCurriculumViewProps {
   toggleLessonCompleted: (lessonId: string, subjectId: string) => Promise<void>;
   onOpenPdf: (pdf: PDFDocument) => void;
   onOpenVideo: (video: VideoItem) => void;
+  onLessonVisit?: (lessonId: string, subjectId: string) => void;
   onNotify: (msg: string) => void;
   handleShareSubject: (e: React.MouseEvent, subject: Subject) => void;
   handleShareLesson: (e: React.MouseEvent, lesson: Lesson) => void;
@@ -43,6 +47,7 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
   toggleLessonCompleted,
   onOpenPdf,
   onOpenVideo,
+  onLessonVisit,
   onNotify,
   handleShareSubject,
   handleShareLesson,
@@ -54,6 +59,7 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
   const [activeLessonTabs, setActiveLessonTabs] = useState<Record<string, 'text' | 'audio' | 'video' | 'pdf' | 'quiz'>>({});
   const [quizAnswers, setQuizAnswers] = useState<Record<string, Record<string, number>>>({});
   const [quizSubmittedMap, setQuizSubmittedMap] = useState<Record<string, boolean>>({});
+  const [showMobileLessonMenu, setShowMobileLessonMenu] = useState(false);
 
   const focusedSubject = focusedSubjectId 
     ? currentSemester.subjects.find(s => s.id === focusedSubjectId) || null 
@@ -62,6 +68,13 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
   const focusedLesson = (focusedSubject && focusedLessonId)
     ? focusedSubject.lessons.find(l => l.id === focusedLessonId) || null
     : null;
+
+  useEffect(() => {
+    setShowMobileLessonMenu(false);
+    if (focusedLesson?.id && focusedSubject?.id && onLessonVisit) {
+      onLessonVisit(focusedLesson.id, focusedSubject.id);
+    }
+  }, [focusedLesson?.id, focusedSubject?.id, onLessonVisit]);
 
   const handleAnswerSelect = (lessonId: string, questionId: string, optionIdx: number) => {
     setQuizAnswers(prev => ({
@@ -81,7 +94,7 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
   };
 
   /* ========================================================================= */
-  /* CASE A: FOCUSED LESSON (عرض الدرس وحده حصرياً بدون باقي المحتويات)         */
+  /* CASE A: FOCUSED LESSON (وضع ملء الشاشة للدرس مع زر تنقل مجمّع في الزاوية)   */
   /* ========================================================================= */
   if (focusedLesson && focusedSubject) {
     const currentTab = activeLessonTabs[focusedLesson.id] || 'text';
@@ -90,93 +103,52 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
     const prevLesson = currentIndex > 0 ? focusedSubject.lessons[currentIndex - 1] : null;
     const nextLesson = currentIndex < focusedSubject.lessons.length - 1 ? focusedSubject.lessons[currentIndex + 1] : null;
 
-    return (
-      <div className="space-y-4">
-        {/* Back to Subject Button */}
-        <button
-          type="button"
-          onClick={() => {
-            setFocusedLessonId(null);
-            window.scrollTo({ top: 220, behavior: 'smooth' });
-          }}
-          className="w-full py-2.5 px-3.5 rounded-2xl bg-white border border-stone-200 hover:border-amber-400 text-slate-800 font-bold text-xs flex items-center justify-between shadow-xs transition-all cursor-pointer"
-        >
-          <div className="flex items-center gap-2 truncate">
-            <ArrowRight className="w-4 h-4 text-amber-600 shrink-0" />
-            <span className="truncate">العودة إلى محاور مادة: {focusedSubject.title}</span>
-          </div>
-          <span className="text-[10px] text-amber-800 bg-amber-500/15 px-2.5 py-0.5 rounded-full font-mono shrink-0">
-            الدرس {focusedLesson.order}
-          </span>
-        </button>
+    const lessonNavTabs = [
+      { key: 'text' as const, label: '📝 الملخص النصي' },
+      { key: 'audio' as const, label: `🎧 صوتي (${focusedLesson.audios?.length || 0})` },
+      { key: 'video' as const, label: `🎥 مرئي (${focusedLesson.videos?.length || 0})` },
+      { key: 'pdf' as const, label: `📑 مراجع PDF (${focusedLesson.pdfs?.length || 0})` },
+      { key: 'quiz' as const, label: `❓ الاختبار (${focusedLesson.quiz?.length || 0})` }
+    ];
 
-        {/* Focused Lesson Standalone Container */}
-        <div className="rounded-2xl border border-amber-500/30 bg-white shadow-md overflow-hidden space-y-4 p-4">
-          
-          {/* Header */}
-          <div className="space-y-2 border-b border-stone-150 pb-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black font-mono shadow-xs">
-                المحور {focusedLesson.order} من {focusedSubject.lessons.length}
+    return (
+      <div className="fixed inset-0 z-50 bg-[#faf8f5] overflow-y-auto px-4 pt-5 pb-24">
+        <div className="max-w-lg mx-auto space-y-4">
+          {/* Minimal Distraction-Free Lesson Header */}
+          <div className="space-y-1.5 border-b border-stone-200/80 pb-3.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold text-amber-800 truncate">{focusedSubject.title}</span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-900 font-black font-mono shrink-0">
+                المحور {focusedLesson.order} / {focusedSubject.lessons.length}
               </span>
-              <button
-                type="button"
-                onClick={(e) => handleShareLesson(e, focusedLesson)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-stone-100 transition-colors cursor-pointer"
-                title="مشاركة رابط الدرس"
-              >
-                <Share2 className="w-4 h-4" />
-              </button>
             </div>
 
-            <h3 className="text-base font-extrabold text-slate-900 leading-snug">
+            <h3 className="text-lg font-black text-slate-900 leading-snug">
               {focusedLesson.title}
             </h3>
             {focusedLesson.titleEn && (
-              <p className="text-xs text-slate-400 font-sans">{focusedLesson.titleEn}</p>
+              <p className="text-xs text-slate-500 font-sans">{focusedLesson.titleEn}</p>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-slate-600">
-              {focusedLesson.researcherStudent && (
-                <span className="flex items-center gap-1 font-semibold text-amber-800">
-                  <UserCheck className="w-3.5 h-3.5 text-amber-600" />
-                  <span>إعداد: {focusedLesson.researcherStudent}</span>
-                </span>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1 text-[11px] text-slate-600">
+              {hasValidResearcherName(focusedLesson.researcherStudent) && (
+                <>
+                  <span className="flex items-center gap-1 font-semibold text-amber-800">
+                    <UserCheck className="w-3.5 h-3.5 text-amber-600" />
+                    <span>إعداد: {focusedLesson.researcherStudent}</span>
+                  </span>
+                  <span className="text-slate-400">·</span>
+                </>
               )}
-              <span className="text-slate-400">·</span>
-              <span>إشراف: {focusedSubject.professor}</span>
+              <span>
+                {getProfessorCreditLabel(focusedSubject.professor, focusedSubject.professorTitle)}{' '}
+                {focusedSubject.professor}
+              </span>
             </div>
           </div>
 
-          {/* Media Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-stone-150">
-            {[
-              { key: 'text', label: '📝 الملخص' },
-              { key: 'audio', label: `🎧 صوتي (${focusedLesson.audios?.length || 0})` },
-              { key: 'video', label: `🎥 مرئي (${focusedLesson.videos?.length || 0})` },
-              { key: 'pdf', label: `📑 مراجع (${focusedLesson.pdfs?.length || 0})` },
-              { key: 'quiz', label: `❓ اختبار (${focusedLesson.quiz?.length || 0})` }
-            ].map(t => {
-              const isActive = currentTab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={() => setLessonTab(focusedLesson.id, t.key as any)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-amber-500 text-slate-950 shadow-xs font-extrabold'
-                      : 'bg-stone-100 text-slate-700 hover:bg-stone-200'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Tab Content Display */}
-          <div className="space-y-4 pt-1">
+          {/* Active Lesson Content */}
+          <div className="space-y-4">
             {/* TAB 1: TEXT SUMMARY */}
             {currentTab === 'text' && (
               <div className="space-y-3">
@@ -199,6 +171,13 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
                     defaultSpeaker={focusedSubject.professor}
                     lessonTitle={focusedLesson.title}
                     canEdit={false}
+                    mobileNavigationItems={lessonNavTabs.map(t => ({
+                      id: t.key,
+                      label: t.label,
+                      active: currentTab === t.key,
+                      onClick: () => setLessonTab(focusedLesson.id, t.key)
+                    }))}
+                    onExitMobileAudio={() => setLessonTab(focusedLesson.id, 'text')}
                   />
                 ) : (
                   <p className="text-xs text-slate-500 text-center py-6">
@@ -216,7 +195,7 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
                     <div
                       key={vid.id}
                       onClick={() => onOpenVideo(vid)}
-                      className="p-3 rounded-xl bg-stone-50 border border-stone-200 hover:border-amber-400 cursor-pointer flex items-center justify-between gap-2.5 transition-colors shadow-xs"
+                      className="p-3 rounded-xl bg-white border border-stone-200 hover:border-amber-400 cursor-pointer flex items-center justify-between gap-2.5 transition-colors shadow-xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-9 h-9 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-600 shrink-0">
@@ -247,7 +226,7 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
                   focusedLesson.pdfs.map(pdf => (
                     <div
                       key={pdf.id}
-                      className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between gap-2.5 shadow-xs"
+                      className="p-3.5 rounded-xl bg-white border border-stone-200 flex items-center justify-between gap-2.5 shadow-xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 shrink-0">
@@ -286,7 +265,7 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
                       const isSubmitted = Boolean(quizSubmittedMap[focusedLesson.id]);
 
                       return (
-                        <div key={q.id} className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
+                        <div key={q.id} className="p-3.5 rounded-xl bg-white border border-stone-200 space-y-2 shadow-xs">
                           <p className="text-xs font-bold text-slate-900">
                             {qIdx + 1}. {q.question}
                           </p>
@@ -302,7 +281,7 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
                                   className={`w-full text-start p-2 rounded-lg text-xs font-medium transition-colors ${
                                     isSelected
                                       ? 'bg-amber-500 text-slate-950 font-bold'
-                                      : 'bg-white border border-stone-200 text-slate-700'
+                                      : 'bg-stone-50 border border-stone-200 text-slate-700'
                                   }`}
                                 >
                                   {opt}
@@ -321,70 +300,148 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
                 )}
               </div>
             )}
-
-            {/* Bottom Controls: Completion & Next/Prev navigation */}
-            <div className="pt-3 border-t border-stone-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await toggleLessonCompleted(focusedLesson.id, focusedSubject.id);
-                    if (!isCompleted) {
-                      confetti({ particleCount: 60, spread: 50, origin: { y: 0.7 } });
-                      onNotify(`تهانينا! أتممت بنجاح درس "${focusedLesson.title}"`);
-                    }
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    isCompleted
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'bg-stone-100 text-slate-700 border border-stone-200 hover:bg-stone-200'
-                  }`}
-                >
-                  <CheckCircle2 className={`w-3.5 h-3.5 ${isCompleted ? 'text-white' : 'text-emerald-600'}`} />
-                  <span>{isCompleted ? 'مكتمل بنجاح' : 'تحديد كمكتمل'}</span>
-                </button>
-
-                <span className="text-[10px] text-slate-500 font-mono">
-                  المحور {focusedLesson.order} من {focusedSubject.lessons.length}
-                </span>
-              </div>
-
-              {/* Prev / Next buttons */}
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-stone-100">
-                <button
-                  type="button"
-                  disabled={!prevLesson}
-                  onClick={() => {
-                    if (prevLesson) {
-                      setFocusedLessonId(prevLesson.id);
-                      window.scrollTo({ top: 220, behavior: 'smooth' });
-                    }
-                  }}
-                  className="flex-1 py-2 px-3 rounded-xl bg-stone-100 hover:bg-stone-200 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                  <span>الدرس السابق</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!nextLesson}
-                  onClick={() => {
-                    if (nextLesson) {
-                      setFocusedLessonId(nextLesson.id);
-                      window.scrollTo({ top: 220, behavior: 'smooth' });
-                    }
-                  }}
-                  className="flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                >
-                  <span>الدرس التالي</span>
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
           </div>
         </div>
+
+        {/* Consolidated Corner Floating Menu Button & Navigation Drawer */}
+        {(currentTab !== 'audio' || !(focusedLesson.audios && focusedLesson.audios.length > 0)) && (
+          <>
+            {showMobileLessonMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-[58] bg-slate-950/50 backdrop-blur-xs"
+                  onClick={() => setShowMobileLessonMenu(false)}
+                />
+                <div className="fixed bottom-20 left-4 right-4 max-w-sm z-[60] bg-white border border-stone-200 rounded-3xl shadow-2xl p-4 space-y-3 animate-in slide-in-from-bottom-4 duration-150">
+                  <div className="flex items-center justify-between pb-2 border-b border-stone-100">
+                    <span className="text-xs font-extrabold text-slate-900 truncate max-w-[230px]">
+                      {focusedLesson.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileLessonMenu(false)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Section Switcher */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {lessonNavTabs.map(t => (
+                      <button
+                        key={t.key}
+                        type="button"
+                        onClick={() => {
+                          setLessonTab(focusedLesson.id, t.key);
+                          setShowMobileLessonMenu(false);
+                        }}
+                        className={`px-2.5 py-2 rounded-xl text-[11px] font-bold text-start transition-colors cursor-pointer ${
+                          currentTab === t.key
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-stone-100 text-slate-700'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Actions: Complete + Share */}
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-stone-100">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await toggleLessonCompleted(focusedLesson.id, focusedSubject.id);
+                        if (!isCompleted) {
+                          confetti({ particleCount: 60, spread: 50, origin: { y: 0.7 } });
+                          onNotify(`تهانينا! أتممت بنجاح درس "${focusedLesson.title}"`);
+                        }
+                        setShowMobileLessonMenu(false);
+                      }}
+                      className={`px-2.5 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                        isCompleted
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-emerald-50 text-emerald-700 border border-emerald-500/30'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isCompleted ? 'مكتمل بنجاح' : 'تحديد كمكتمل'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        setShowMobileLessonMenu(false);
+                        handleShareLesson(e, focusedLesson);
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-500/30 text-amber-800 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>مشاركة الدرس</span>
+                    </button>
+                  </div>
+
+                  {/* Prev / Next */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!prevLesson}
+                      onClick={() => {
+                        if (prevLesson) {
+                          setShowMobileLessonMenu(false);
+                          setFocusedLessonId(prevLesson.id);
+                        }
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-stone-100 disabled:opacity-40 text-slate-800 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                      <span>الدرس السابق</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!nextLesson}
+                      onClick={() => {
+                        if (nextLesson) {
+                          setShowMobileLessonMenu(false);
+                          setFocusedLessonId(nextLesson.id);
+                        }
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-amber-500 disabled:opacity-40 text-slate-950 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <span>الدرس التالي</span>
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Back to Subject */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileLessonMenu(false);
+                      setFocusedLessonId(null);
+                      window.scrollTo({ top: 180, behavior: 'smooth' });
+                    }}
+                    className="w-full py-2.5 px-3 rounded-xl bg-slate-900 text-amber-400 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                    <span className="truncate">العودة لمحاور: {focusedSubject.title}</span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowMobileLessonMenu(prev => !prev)}
+              className="fixed bottom-4 left-4 z-[61] w-12 h-12 rounded-2xl bg-slate-900 text-amber-400 shadow-2xl border border-amber-500/40 flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
+              title="قائمة التنقل والخيارات"
+            >
+              {showMobileLessonMenu ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </>
+        )}
       </div>
     );
   }
@@ -506,7 +563,7 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                       )}
                     </div>
-                    {lesson.researcherStudent && (
+                    {hasValidResearcherName(lesson.researcherStudent) && (
                       <p className="text-[10px] text-slate-500 truncate">
                         إعداد: {lesson.researcherStudent}
                       </p>

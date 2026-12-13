@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Semester, Subject, Lesson, User, UserRole, PlatformInfo, StudentResearcher, AudioItem, PDFDocument, VideoItem, PlatformUiSettings, PlatformComponentVisibility } from '../types';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Semester, Subject, Lesson, User, UserRole, AssistantPublishMode, PlatformInfo, StudentResearcher, AudioItem, PDFDocument, VideoItem, PlatformUiSettings, PlatformComponentVisibility } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { SilhouetteAvatar } from './SilhouetteAvatar';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
@@ -98,11 +98,13 @@ export const PRESET_SUBJECT_THUMBNAILS = [
 ];
 
 export const PERMISSION_OPTIONS = [
-  { id: 'edit_curriculum', label: 'تعديل وتحديث المقررات والمحاور الأكاديمية', desc: 'إمكانية إضافة محاور جديدة وتعديل النصوص والوحدات' },
+  { id: 'add_subject_or_activity', label: 'إضافة مادة أو نشاط أو درس جديد', desc: 'إمكانية إضافة مواد أو أنشطة أو دروس جديدة وفق نظام النشر المحدد' },
+  { id: 'edit_curriculum', label: 'تعديل وتحديث المقررات والمحاور القائمة', desc: 'تعديل المواد القائمة والمحاور والنصوص والوحدات أو حذفها' },
   { id: 'manage_media', label: 'إدارة التسجيلات المرئية والمحاضرات الصوتية', desc: 'إضافة وتعديل روابط اليوتيوب والملفات الصوتية (MP3)' },
   { id: 'manage_pdfs', label: 'إدارة وثائق PDF والمراجع الرقمية', desc: 'رفع وتعديل المراجع العلمية والوثائق التوثيقية' },
   { id: 'manage_quizzes', label: 'إدارة أسئلة بنك الاختبارات والتقييم', desc: 'إضافة وتعديل أسئلة تفاعلية مع خيارات متعددة' },
   { id: 'manage_researchers', label: 'إدارة وتعديل بطاقات الطلبة الباحثين', desc: 'إضافة وتحديث تراجم ومواضيع بحوث طلبة الماستر' },
+  { id: 'manage_platform_settings', label: 'التحكم في إعدادات المنصة وبطاقاتها', desc: 'تعديل واجهة المنصة، الخطوط، المظهر، وعناصر العرض' },
   { id: 'view_analytics', label: 'عرض وتحميل الإحصائيات والتقارير الأكاديمية', desc: 'الوصول إلى لوحة المؤشرات البيانية وتصدير التقارير' },
 ];
 
@@ -123,7 +125,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onBack,
   initialTab
 }) => {
-  const { user, isAdmin, canEditCurriculum, getAuthHeaders } = useAuth();
+  const {
+    user,
+    isAdmin,
+    canEditCurriculum,
+    canAddSubjectOrActivity,
+    canManageMedia,
+    canManagePdfs,
+    canManageQuizzes,
+    canManageResearchers,
+    canViewAnalytics,
+    canManagePlatformSettings,
+    requiresSupervisorApproval,
+    getAuthHeaders
+  } = useAuth();
 
   // Strict Root Supervisor check: only bwebtice@gmail.com and classevirtuelle6@gmail.com can manage users and download packages
   const isAuthorizedRoot = Boolean(
@@ -133,23 +148,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     )
   );
 
-  const [activeTab, setActiveTab] = useState<'curriculum' | 'about_info' | 'platform_settings' | 'users' | 'analytics'>(
-    initialTab && (initialTab !== 'users' || isAuthorizedRoot) ? initialTab : 'curriculum'
-  );
+  const canAccessCurriculumTab = isAdmin || canEditCurriculum || canAddSubjectOrActivity || canManageMedia || canManagePdfs || canManageQuizzes;
+  const canAccessAboutInfoTab = isAdmin || canManageResearchers || canManagePlatformSettings;
+  const canAccessPlatformSettingsTab = isAdmin || canManagePlatformSettings;
+  const canAccessUsersTab = isAuthorizedRoot;
+  const canAccessAnalyticsTab = isAdmin || canViewAnalytics;
+
+  const allowedTabs = useMemo(() => {
+    const list: Array<'curriculum' | 'about_info' | 'platform_settings' | 'users' | 'analytics'> = [];
+    if (canAccessCurriculumTab) list.push('curriculum');
+    if (canAccessAboutInfoTab) list.push('about_info');
+    if (canAccessPlatformSettingsTab) list.push('platform_settings');
+    if (canAccessUsersTab) list.push('users');
+    if (canAccessAnalyticsTab) list.push('analytics');
+    return list;
+  }, [canAccessCurriculumTab, canAccessAboutInfoTab, canAccessPlatformSettingsTab, canAccessUsersTab, canAccessAnalyticsTab]);
+
+  const [activeTab, setActiveTab] = useState<'curriculum' | 'about_info' | 'platform_settings' | 'users' | 'analytics'>(() => {
+    if (initialTab && allowedTabs.includes(initialTab)) return initialTab;
+    return allowedTabs[0] || 'curriculum';
+  });
 
   useEffect(() => {
-    if (initialTab) {
-      if (initialTab === 'users' && !isAuthorizedRoot) return;
+    if (initialTab && allowedTabs.includes(initialTab)) {
       setActiveTab(initialTab);
     }
-  }, [initialTab, isAuthorizedRoot]);
+  }, [initialTab, allowedTabs]);
 
-  // Safety: auto-redirect away from users tab if not authorized root
+  // Safety: auto-redirect to first allowed tab if current tab is not permitted
   useEffect(() => {
-    if (activeTab === 'users' && !isAuthorizedRoot) {
-      setActiveTab('curriculum');
+    if (allowedTabs.length > 0 && !allowedTabs.includes(activeTab)) {
+      setActiveTab(allowedTabs[0]);
     }
-  }, [activeTab, isAuthorizedRoot]);
+  }, [activeTab, allowedTabs]);
 
   const [selectedSemesterId, setSelectedSemesterId] = useState<string>(semesters[0]?.id || 'sem-1');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
@@ -241,10 +272,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     showHeroStats: platformInfo.componentsVisibility?.showHeroStats ?? true,
     showLatestLessons: platformInfo.componentsVisibility?.showLatestLessons ?? true,
     showResearchersBanner: platformInfo.componentsVisibility?.showResearchersBanner ?? true,
-    showAiTutor: platformInfo.componentsVisibility?.showAiTutor ?? true,
+    showAiTutor: false,
     showFooterSocials: platformInfo.componentsVisibility?.showFooterSocials ?? true,
   });
   const [isSavingDefaults, setIsSavingDefaults] = useState(false);
+  const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
 
   useEffect(() => {
     setSupervisorName(platformInfo.supervisor.name);
@@ -275,7 +307,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showHeroStats: platformInfo.componentsVisibility?.showHeroStats ?? true,
       showLatestLessons: platformInfo.componentsVisibility?.showLatestLessons ?? true,
       showResearchersBanner: platformInfo.componentsVisibility?.showResearchersBanner ?? true,
-      showAiTutor: platformInfo.componentsVisibility?.showAiTutor ?? true,
+      showAiTutor: false,
       showFooterSocials: platformInfo.componentsVisibility?.showFooterSocials ?? true,
     });
   }, [platformInfo]);
@@ -329,6 +361,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newUserGender, setNewUserGender] = useState<'ذكر' | 'أنثى'>('ذكر');
   const [newUserRole, setNewUserRole] = useState<UserRole>('طالب');
   const [newUserAssignedRoles, setNewUserAssignedRoles] = useState<string[]>([]);
+  const [newUserPublishMode, setNewUserPublishMode] = useState<AssistantPublishMode>('requires_approval');
   const [isCreatingUser, setIsCreatingUser] = useState(false);
 
   // Platform Packages Download State & Local Run Guide
@@ -375,12 +408,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [editingUserForPermissions, setEditingUserForPermissions] = useState<User | null>(null);
   const [permRole, setPermRole] = useState<UserRole>('طالب');
   const [permAssignedRoles, setPermAssignedRoles] = useState<string[]>([]);
+  const [permPublishMode, setPermPublishMode] = useState<AssistantPublishMode>('direct');
   const [isSavingPermissions, setIsSavingPermissions] = useState(false);
 
   const handleOpenUserPermissions = (u: User) => {
     setEditingUserForPermissions(u);
     setPermRole(u.role);
-    setPermAssignedRoles(u.assignedRoles || (u.role === 'مساعد' ? ['edit_curriculum', 'manage_media', 'manage_pdfs'] : []));
+    setPermAssignedRoles(u.assignedRoles || (u.role === 'مساعد' ? ['add_subject_or_activity', 'manage_media', 'manage_pdfs'] : []));
+    setPermPublishMode(u.publishMode === 'requires_approval' ? 'requires_approval' : 'direct');
   };
 
   const handleTogglePermission = (permId: string) => {
@@ -402,12 +437,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setIsSavingPermissions(true);
     try {
       const assigned = permRole === 'طالب' ? [] : permAssignedRoles;
+      const nextPublishMode: AssistantPublishMode = permRole === 'مساعد' ? permPublishMode : 'direct';
       const res = await fetch(`/api/users/${encodeURIComponent(editingUserForPermissions.id)}/role`, {
         method: 'PATCH',
         headers: getAuthHeaders(),
         body: JSON.stringify({
           role: permRole,
-          assignedRoles: assigned
+          assignedRoles: assigned,
+          publishMode: nextPublishMode
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -415,7 +452,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (res.ok) {
         setUsersList(prev => prev.map(u =>
           u.id === editingUserForPermissions.id
-            ? { ...u, role: permRole, assignedRoles: assigned }
+            ? { ...u, role: permRole, assignedRoles: assigned, publishMode: nextPublishMode }
             : u
         ));
         showAlert(data.message || `تم حفظ وتحديث صلاحيات المستخدم [${editingUserForPermissions.firstName}] في قاعدة البيانات بنجاح ✅`);
@@ -772,9 +809,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Restore All 4 Official Semesters (Heal & Merge)
-  const handleRestoreAllSemesters = async () => {
-    if (!window.confirm('هل تريد استرجاع وتثبيت كافة الفصول الأربعة المعتمدة (S1, S2, S3, S4) والمواد الـ 18 كاملة مع دمج أي تعديلات قمت بها؟')) return;
-    
+  const executeRestoreAllSemesters = async () => {
+    setShowRestoreConfirm(false);
     // Merge existing modifications with the full 4 initial semesters
     const restored = initialSemesters.map(initSem => {
       const existing = semesters.find(s => s.id === initSem.id);
@@ -787,6 +823,79 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } else {
       showAlert('تمت استعادة الفصول الأربعة والمواد الـ 18 بنجاح وحفظها سحابياً');
     }
+  };
+
+  // Pending Supervisor Approval Queue Handlers
+  const pendingSubjectsList = useMemo(() => {
+    const items: Array<{ semester: Semester; subject: Subject }> = [];
+    for (const sem of semesters) {
+      for (const sub of sem.subjects) {
+        if (sub.approvalStatus === 'pending') {
+          items.push({ semester: sem, subject: sub });
+        }
+      }
+    }
+    return items;
+  }, [semesters]);
+
+  const pendingLessonsList = useMemo(() => {
+    const items: Array<{ semester: Semester; subject: Subject; lesson: Lesson }> = [];
+    for (const sem of semesters) {
+      for (const sub of sem.subjects) {
+        for (const les of sub.lessons) {
+          if (les.approvalStatus === 'pending') {
+            items.push({ semester: sem, subject: sub, lesson: les });
+          }
+        }
+      }
+    }
+    return items;
+  }, [semesters]);
+
+  const handleApproveSubject = async (subjectId: string) => {
+    const updated = semesters.map(sem => ({
+      ...sem,
+      subjects: sem.subjects.map(sub => sub.id === subjectId ? { ...sub, approvalStatus: 'approved' as const } : sub)
+    }));
+    const res = await onUpdateSemesters(updated);
+    if (res?.cloudSynced === false) showAlert(res.message, 'error');
+    else showAlert('تم اعتماد المادة ونشرها في المنصة بنجاح ✅');
+  };
+
+  const handleRejectSubject = async (subjectId: string) => {
+    const updated = semesters.map(sem => ({
+      ...sem,
+      subjects: sem.subjects.filter(sub => sub.id !== subjectId)
+    }));
+    const res = await onUpdateSemesters(updated);
+    if (res?.cloudSynced === false) showAlert(res.message, 'error');
+    else showAlert('تم رفض المادة وحذفها من قائمة الانتظار');
+  };
+
+  const handleApproveLesson = async (lessonId: string) => {
+    const updated = semesters.map(sem => ({
+      ...sem,
+      subjects: sem.subjects.map(sub => ({
+        ...sub,
+        lessons: sub.lessons.map(l => l.id === lessonId ? { ...l, approvalStatus: 'approved' as const } : l)
+      }))
+    }));
+    const res = await onUpdateSemesters(updated);
+    if (res?.cloudSynced === false) showAlert(res.message, 'error');
+    else showAlert('تم اعتماد الدرس ونشره في المنصة بنجاح ✅');
+  };
+
+  const handleRejectLesson = async (lessonId: string) => {
+    const updated = semesters.map(sem => ({
+      ...sem,
+      subjects: sem.subjects.map(sub => ({
+        ...sub,
+        lessons: sub.lessons.filter(l => l.id !== lessonId)
+      }))
+    }));
+    const res = await onUpdateSemesters(updated);
+    if (res?.cloudSynced === false) showAlert(res.message, 'error');
+    else showAlert('تم رفض الدرس وحذفه من قائمة الانتظار');
   };
 
   // Start Edit Subject
@@ -856,7 +965,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             lastName: newUserLastName.trim(),
             gender: newUserGender,
             role: newUserRole,
-            assignedRoles: newUserRole === 'مساعد' ? newUserAssignedRoles : []
+            assignedRoles: newUserRole === 'مساعد' ? newUserAssignedRoles : [],
+            publishMode: newUserRole === 'مساعد' ? newUserPublishMode : 'direct'
           },
           password: newUserPassword
         })
@@ -877,6 +987,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setNewUserLastName('');
       setNewUserRole('طالب');
       setNewUserAssignedRoles([]);
+      setNewUserPublishMode('requires_approval');
       showAlert(`تم إنشاء وتوثيق حساب [${createdUser.firstName} ${createdUser.lastName}] برتبة [${createdUser.role}] في قاعدة البيانات بنجاح`);
     } catch {
       showAlert('حدث خطأ أثناء إنشاء المستخدم', 'error');
@@ -926,6 +1037,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     if (!newSubjectTitle.trim() || !currentSemester) return;
 
+    const now = new Date().toISOString();
     const newSub: Subject = {
       id: `subj-${Date.now()}`,
       semesterId: currentSemester.id,
@@ -934,7 +1046,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       description: newSubjectDesc.trim() || 'مقرر دراسي متخصص في ماستر الشريعة والابتكار الرقمي.',
       professor: newSubjectProfessor.trim() || 'أستاذ زائر متخصص',
       image: normalizeMediaPath(newSubjectImage.trim()) || undefined,
-      lessons: []
+      lessons: [],
+      approvalStatus: requiresSupervisorApproval ? 'pending' : 'approved',
+      submittedByUserId: requiresSupervisorApproval && user ? user.id : undefined,
+      submittedByName: requiresSupervisorApproval && user ? `${user.firstName} ${user.lastName}`.trim() : undefined,
+      submittedAt: requiresSupervisorApproval ? now : undefined
     };
 
     const updated = semesters.map(sem => {
@@ -958,7 +1074,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (res && res.cloudSynced === false) {
       showAlert(res.message, 'error');
     } else {
-      showAlert(`تمت إضافة المادة الدراسية "${newSub.title}" بنجاح`);
+      showAlert(
+        requiresSupervisorApproval
+          ? `تمت إضافة المادة "${newSub.title}" وإرسالها لتأكيد المشرف العام`
+          : `تمت إضافة المادة الدراسية "${newSub.title}" بنجاح`
+      );
     }
   };
 
@@ -1005,6 +1125,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const normalizedAudio = normalizeMediaPath(newLessonAudioUrl.trim());
     if (normalizedAudio) resolveAudioSource(normalizedAudio);
 
+    const now = new Date().toISOString();
     const newLes: Lesson = {
       id: lessonId,
       subjectId: currentSubject.id,
@@ -1013,6 +1134,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       researcherStudent: newLessonResearcher.trim() || undefined,
       summary: newLessonSummary.trim() || undefined,
       thumbnail: normalizeMediaPath(newLessonThumbnail.trim()) || undefined,
+      approvalStatus: requiresSupervisorApproval ? 'pending' : 'approved',
+      submittedByUserId: requiresSupervisorApproval && user ? user.id : undefined,
+      submittedByName: requiresSupervisorApproval && user ? `${user.firstName} ${user.lastName}`.trim() : undefined,
+      submittedAt: requiresSupervisorApproval ? now : undefined,
       sections: [
         {
           id: `sec-${Date.now()}`,
@@ -1087,7 +1212,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (res && res.cloudSynced === false) {
       showAlert(res.message, 'error');
     } else {
-      showAlert(`تمت إضافة الدرس "${newLes.title}" بنجاح`);
+      showAlert(
+        requiresSupervisorApproval
+          ? `تمت إضافة الدرس "${newLes.title}" وإرساله لقائمة انتظار تأكيد المشرف`
+          : `تمت إضافة الدرس "${newLes.title}" بنجاح`
+      );
     }
   };
 
@@ -1319,30 +1448,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onChange={(e) => setActiveTab(e.target.value as any)}
                 className="w-full appearance-none bg-stone-50 border border-amber-600/40 text-slate-900 font-bold text-xs rounded-xl py-2.5 px-3 pr-8 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer shadow-xs"
               >
-                <option value="curriculum">📚 المقررات والدروس</option>
-                <option value="about_info">🏛️ المشرف والطلبة الباحثون</option>
-                {canEditCurriculum && <option value="platform_settings">🎛️ التحكم في المنصة وبطاقاتها</option>}
-                {isAuthorizedRoot && <option value="users">👥 إدارة المستخدمين</option>}
-                <option value="analytics">📊 البيانات والإحصائيات</option>
+                {canAccessCurriculumTab && <option value="curriculum">📚 المقررات والدروس</option>}
+                {canAccessAboutInfoTab && <option value="about_info">🏛️ المشرف والطلبة الباحثون</option>}
+                {canAccessPlatformSettingsTab && <option value="platform_settings">🎛️ التحكم في المنصة وبطاقاتها</option>}
+                {canAccessUsersTab && <option value="users">👥 إدارة المستخدمين</option>}
+                {canAccessAnalyticsTab && <option value="analytics">📊 البيانات والإحصائيات</option>}
               </select>
               <ChevronDown className="w-4 h-4 text-amber-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
             {/* Desktop Tabs */}
             <div className="hidden md:flex flex-wrap items-center gap-1.5 p-1 bg-stone-100 rounded-xl border border-stone-200">
-              <button
-                onClick={() => setActiveTab('curriculum')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${activeTab === 'curriculum' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
-              >
-                المقررات والدروس
-              </button>
-              <button
-                onClick={() => setActiveTab('about_info')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${activeTab === 'about_info' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
-              >
-                المشرف والطلبة الباحثون
-              </button>
-              {canEditCurriculum && (
+              {canAccessCurriculumTab && (
+                <button
+                  onClick={() => setActiveTab('curriculum')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${activeTab === 'curriculum' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  المقررات والدروس
+                </button>
+              )}
+              {canAccessAboutInfoTab && (
+                <button
+                  onClick={() => setActiveTab('about_info')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${activeTab === 'about_info' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  المشرف والطلبة الباحثون
+                </button>
+              )}
+              {canAccessPlatformSettingsTab && (
                 <button
                   onClick={() => setActiveTab('platform_settings')}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 ${activeTab === 'platform_settings' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
@@ -1351,7 +1484,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span>التحكم في المنصة وبطاقاتها</span>
                 </button>
               )}
-              {isAuthorizedRoot && (
+              {canAccessUsersTab && (
                 <button
                   onClick={() => setActiveTab('users')}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${activeTab === 'users' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
@@ -1359,12 +1492,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   إدارة المستخدمين
                 </button>
               )}
-              <button
-                onClick={() => setActiveTab('analytics')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${activeTab === 'analytics' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
-              >
-                البيانات والإحصائيات
-              </button>
+              {canAccessAnalyticsTab && (
+                <button
+                  onClick={() => setActiveTab('analytics')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${activeTab === 'analytics' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  البيانات والإحصائيات
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1603,8 +1738,96 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
 
         {/* TAB 1: CURRICULUM MANAGEMENT */}
-        {activeTab === 'curriculum' && (
+        {activeTab === 'curriculum' && canAccessCurriculumTab && (
           <div className="space-y-6">
+
+            {/* Supervisor Approval Queue (Pending Assistant Submissions) */}
+            {isAdmin && (pendingSubjectsList.length > 0 || pendingLessonsList.length > 0) && (
+              <div className="p-5 rounded-2xl border-2 border-amber-500/40 bg-amber-50/70 dark:bg-amber-950/25 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                    <h3 className="text-sm font-black text-amber-950 dark:text-amber-200">
+                      إضافات المساعدين بانتظار تأكيد المشرف ({pendingSubjectsList.length + pendingLessonsList.length})
+                    </h3>
+                  </div>
+                  <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 bg-amber-500/15 px-2.5 py-1 rounded-full">
+                    تظهر الإضافات للزوار والطلبة فور اعتمادها
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {pendingSubjectsList.map(({ semester, subject }) => (
+                    <div key={subject.id} className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                            مادة / نشاط جديد
+                          </span>
+                          <span className="text-xs font-black text-slate-900 dark:text-white">{subject.title}</span>
+                          <span className="text-[11px] font-mono text-slate-500">[{subject.code}]</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {semester.title.split(':')[0]} · أضيف بواسطة: {subject.submittedByName || subject.submittedByEmail || 'مساعد أكاديمي'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleApproveSubject(subject.id)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>اعتماد ونشر مباشر</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectSubject(subject.id)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>رفض وحذف</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                  {pendingLessonsList.map(({ semester, subject, lesson }) => (
+                    <div key={lesson.id} className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-800 dark:text-sky-300 text-[10px] font-bold">
+                            درس / محور جديد
+                          </span>
+                          <span className="text-xs font-black text-slate-900 dark:text-white">{lesson.title}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {semester.title.split(':')[0]} · {subject.title} · أضيف بواسطة: {lesson.submittedByName || lesson.submittedByEmail || 'مساعد أكاديمي'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleApproveLesson(lesson.id)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>اعتماد ونشر مباشر</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectLesson(lesson.id)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>رفض وحذف</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             
             {/* Semester & Subject Selectors */}
             <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
@@ -1614,27 +1837,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     اختر الفصل الدراسي للتعديل والإشراف
                   </h3>
                   <p className="text-xs text-slate-500">
-                    يمكنك إضافة مواد جديدة، تعديل المحاور، ورفع المراجع والفيديوهات
+                    يمكنك إضافة مواد جديدة، تعديل المحاور، ورفع المراجع والفيديوهات وفق الصلاحيات المعتمدة
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleRestoreAllSemesters}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all cursor-pointer border border-slate-300 dark:border-slate-700"
-                    title="استرجاع كافة الفصول الأربعة والمواد الـ 18 المعتمدة"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
-                    <span>استرجاع الفصول الأربعة كاملة</span>
-                  </button>
-                  <button
-                    onClick={() => setShowAddSubjectModal(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-sm transition-all cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>إضافة مادة جديدة</span>
-                  </button>
+                  {(isAdmin || canEditCurriculum) && (
+                    <button
+                      type="button"
+                      onClick={() => setShowRestoreConfirm(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all cursor-pointer border border-slate-300 dark:border-slate-700"
+                      title="استرجاع كافة الفصول الأربعة والمواد الـ 18 المعتمدة"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
+                      <span>استرجاع الفصول الأربعة كاملة</span>
+                    </button>
+                  )}
+                  {(isAdmin || canAddSubjectOrActivity) && (
+                    <button
+                      onClick={() => setShowAddSubjectModal(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-sm transition-all cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>إضافة مادة جديدة</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1694,8 +1921,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <BookOpen className="w-3.5 h-3.5 opacity-60 shrink-0" />
                             )}
                             <span>{sub.title}</span>
+                            {sub.approvalStatus === 'pending' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                                بانتظار تأكيد المشرف
+                              </span>
+                            )}
                           </button>
-                          {isSel && (
+                          {isSel && (isAdmin || canEditCurriculum) && (
                             <button
                               type="button"
                               onClick={() => handleStartEditSubject(sub)}
@@ -1749,41 +1981,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleStartEditSubject(currentSubject)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 border border-amber-500/40 font-bold text-xs transition-colors"
-                    >
-                      <Edit3 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                      <span>تعديل المادة والصورة المصغرة</span>
-                    </button>
+                    {(isAdmin || canEditCurriculum) && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditSubject(currentSubject)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 border border-amber-500/40 font-bold text-xs transition-colors cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span>تعديل المادة والصورة المصغرة</span>
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => {
-                        setNewLessonTitle('');
-                        setNewLessonSlug('');
-                        setNewLessonSlugEdited(false);
-                        setShowAddLessonModal(true);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition-colors"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>إضافة درس ومحور جديد</span>
-                    </button>
+                    {(isAdmin || canAddSubjectOrActivity) && (
+                      <button
+                        onClick={() => {
+                          setNewLessonTitle('');
+                          setNewLessonSlug('');
+                          setNewLessonSlugEdited(false);
+                          setShowAddLessonModal(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة درس ومحور جديد</span>
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => setDeleteConfirm({
-                        type: 'subject',
-                        id: currentSubject.id,
-                        title: 'تأكيد حذف المادة الدراسية',
-                        name: currentSubject.title,
-                        message: 'هل أنت متأكد من حذف هذه المادة الدراسية وجميع الدروس والمحتويات التابعة لها نهائياً؟'
-                      })}
-                      className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 transition-colors"
-                      title="حذف المادة"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {(isAdmin || canEditCurriculum) && (
+                      <button
+                        onClick={() => setDeleteConfirm({
+                          type: 'subject',
+                          id: currentSubject.id,
+                          title: 'تأكيد حذف المادة الدراسية',
+                          name: currentSubject.title,
+                          message: 'هل أنت متأكد من حذف هذه المادة الدراسية وجميع الدروس والمحتويات التابعة لها نهائياً؟'
+                        })}
+                        className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 transition-colors cursor-pointer"
+                        title="حذف المادة"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1800,51 +2038,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white dark:bg-slate-900/40 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                       >
                         <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="w-6 h-6 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold text-xs flex items-center justify-center font-mono">
+                                {lesson.order}
+                              </span>
+                              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                                {lesson.title}
+                              </span>
+                              {lesson.approvalStatus === 'pending' && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-bold">
+                                  بانتظار تأكيد المشرف
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-3 text-xs text-slate-500 pr-8">
+                              {hasValidResearcherName(lesson.researcherStudent) && (
+                                <>
+                                  <span>إعداد: {lesson.researcherStudent}</span>
+                                  <span>·</span>
+                                </>
+                              )}
+                              <span>{lesson.pdfs.length} ملفات PDF</span>
+                              <span>·</span>
+                              <span>{lesson.videos.length} فيديوهات</span>
+                            </div>
+                          </div>
+
                           <div className="flex items-center gap-2">
-                            <span className="w-6 h-6 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold text-xs flex items-center justify-center font-mono">
-                              {lesson.order}
-                            </span>
-                            <span className="text-sm font-bold text-slate-900 dark:text-white">
-                              {lesson.title}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-3 text-xs text-slate-500 pr-8">
-                            {hasValidResearcherName(lesson.researcherStudent) && (
-                              <>
-                                <span>إعداد: {lesson.researcherStudent}</span>
-                                <span>·</span>
-                              </>
+                            {(isAdmin || canEditCurriculum || canManageMedia || canManagePdfs || canManageQuizzes) && (
+                              <button
+                                onClick={() => startEditLesson(lesson)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 transition-colors cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>تعديل</span>
+                              </button>
                             )}
-                            <span>{lesson.pdfs.length} ملفات PDF</span>
-                            <span>·</span>
-                            <span>{lesson.videos.length} فيديوهات</span>
+
+                            {(isAdmin || canEditCurriculum) && (
+                              <button
+                                onClick={() => setDeleteConfirm({
+                                  type: 'lesson',
+                                  id: lesson.id,
+                                  title: 'تأكيد حذف الدرس الأكاديمي',
+                                  name: `الدرس ${lesson.order}: ${lesson.title}`,
+                                  message: 'هل أنت متأكد من حذف هذا الدرس وجميع تسجيلاته وفيديوهاته ومقالاته واختباراته التفاعلية نهائياً؟'
+                                })}
+                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                                title="حذف الدرس"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => startEditLesson(lesson)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 transition-colors"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>تعديل</span>
-                          </button>
-
-                          <button
-                            onClick={() => setDeleteConfirm({
-                              type: 'lesson',
-                              id: lesson.id,
-                              title: 'تأكيد حذف الدرس الأكاديمي',
-                              name: `الدرس ${lesson.order}: ${lesson.title}`,
-                              message: 'هل أنت متأكد من حذف هذا الدرس وجميع تسجيلاته وفيديوهاته ومقالاته واختباراته التفاعلية نهائياً؟'
-                            })}
-                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                            title="حذف الدرس"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
                       </div>
                     ))}
                   </div>
@@ -1857,10 +2104,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
 
         {/* TAB 2: ABOUT INFO, SUPERVISOR & STUDENT RESEARCHERS */}
-        {activeTab === 'about_info' && (
+        {activeTab === 'about_info' && canAccessAboutInfoTab && (
           <div className="space-y-8">
             
             {/* Form: Edit Supervisor & Master Overview */}
+            {(isAdmin || canManagePlatformSettings) && (
             <form onSubmit={handleSavePlatformInfo} className="p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-6">
               <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
                 <div className="space-y-1">
@@ -1976,8 +2224,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               </div>
             </form>
+            )}
 
             {/* Student Researchers Management Section */}
+            {(isAdmin || canManageResearchers) && (
             <div className="p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-6">
               
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -2093,12 +2343,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
             </div>
+            )}
 
           </div>
         )}
 
         {/* TAB 2.5: FULL PLATFORM CONTROL & CONTROL CARDS */}
-        {activeTab === 'platform_settings' && canEditCurriculum && (
+        {activeTab === 'platform_settings' && canAccessPlatformSettingsTab && (
           <div className="space-y-8 animate-in fade-in">
             {/* Control Cards Section (Interactive Controls + Default UI Settings for Everyone) */}
             <div className="p-6 sm:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-5">
@@ -2379,7 +2630,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     { key: 'showHeroStats', label: 'بطاقات الإحصائيات بالواجهة', desc: 'عداد المواد والدروس والملفات بالصفحة الأولى' },
                     { key: 'showLatestLessons', label: 'قسم أحدث الدروس والمحاضرات', desc: 'إبراز آخر 3 دروس محدثة في الرئيسية' },
                     { key: 'showResearchersBanner', label: 'بطاقة تعريف الماستر والباحثين', desc: 'بانر الانتساب الجامعي وبطاقات الباحثين' },
-                    { key: 'showAiTutor', label: 'المساعد التفاعلي العائم', desc: 'زر ونافذة المساعدة السريعة بالرئيسية' },
                     { key: 'showFooterSocials', label: 'أيقونات التواصل بالتذييل', desc: 'روابط القناة والموقع والبريد أسفل المنصة' },
                   ].map(item => {
                     const k = item.key as keyof PlatformComponentVisibility;
@@ -2423,7 +2673,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
 
         {/* TAB 3: USER MANAGEMENT (Root Supervisors Only) */}
-        {activeTab === 'users' && isAuthorizedRoot && (
+        {activeTab === 'users' && canAccessUsersTab && (
           <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-6">
             
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -2519,19 +2769,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <span>صلاحيات إشرافية كاملة ومطلقة</span>
                             </span>
                           ) : u.role === 'مساعد' ? (
-                            <div className="flex flex-wrap gap-1 max-w-xs">
-                              {userAssigned.length === 0 ? (
-                                <span className="text-[11px] text-slate-400">صلاحيات المساعد الافتراضية</span>
-                              ) : (
-                                userAssigned.map(rId => {
-                                  const opt = PERMISSION_OPTIONS.find(o => o.id === rId);
-                                  return (
-                                    <span key={rId} className="px-1.5 py-0.5 rounded text-[10px] bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 font-medium">
-                                      {opt?.label.split(' ')[0] || rId} {opt?.label.split(' ')[1] || ''}
-                                    </span>
-                                  );
-                                })
-                              )}
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap gap-1 max-w-xs">
+                                {userAssigned.length === 0 ? (
+                                  <span className="text-[11px] text-slate-400">صلاحيات المساعد الافتراضية</span>
+                                ) : (
+                                  userAssigned.map(rId => {
+                                    const opt = PERMISSION_OPTIONS.find(o => o.id === rId);
+                                    return (
+                                      <span key={rId} className="px-1.5 py-0.5 rounded text-[10px] bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 font-medium">
+                                        {opt?.label.split(' ')[0] || rId} {opt?.label.split(' ')[1] || ''}
+                                      </span>
+                                    );
+                                  })
+                                )}
+                              </div>
+                              <div>
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  u.publishMode === 'requires_approval'
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                                }`}>
+                                  {u.publishMode === 'requires_approval' ? 'نشر بتأكيد المشرف' : 'نشر مباشر'}
+                                </span>
+                              </div>
                             </div>
                           ) : (
                             <span className="text-xs text-slate-400 font-normal">
@@ -2586,7 +2847,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
 
         {/* TAB 4: PLATFORM ANALYTICS (COMPREHENSIVE & DEEP) */}
-        {activeTab === 'analytics' && (
+        {activeTab === 'analytics' && canAccessAnalyticsTab && (
           <div className="space-y-8 animate-in fade-in">
             {/* Top Bar with Title and Actions */}
             <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -3349,164 +3610,175 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               تعديل بيانات الدرس: {editingLesson.title}
             </h3>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">عنوان الدرس</label>
-              <input
-                type="text"
-                value={editLessonTitle}
-                onChange={e => setEditLessonTitle(e.target.value)}
-                className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
-              />
-            </div>
+            {(isAdmin || canEditCurriculum) && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">عنوان الدرس</label>
+                  <input
+                    type="text"
+                    value={editLessonTitle}
+                    onChange={e => setEditLessonTitle(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
 
-            <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-500/25 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Link2 className="w-3.5 h-3.5 text-amber-500" />
-                  <span>رابط الدرس المباشر (تعديل الرابط باسم الدرس)</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setEditLessonSlug(slugifyLessonId(editLessonTitle, getAllExistingLessonIds(editingLesson.id)))}
-                  className="text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
-                >
-                  توليد من عنوان الدرس
-                </button>
-              </div>
-              <input
-                type="text"
-                value={editLessonSlug}
-                onChange={e => setEditLessonSlug(e.target.value)}
-                dir="ltr"
-                placeholder="توظيف-الذكاء-الاصطناعي"
-                className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
-              />
-              <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
-                .../lesson/{sanitizeCustomSlug(editLessonSlug) || editingLesson.id}
-              </p>
-            </div>
+                <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-500/25 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5 text-amber-500" />
+                      <span>رابط الدرس المباشر (تعديل الرابط باسم الدرس)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setEditLessonSlug(slugifyLessonId(editLessonTitle, getAllExistingLessonIds(editingLesson.id)))}
+                      className="text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                    >
+                      توليد من عنوان الدرس
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={editLessonSlug}
+                    onChange={e => setEditLessonSlug(e.target.value)}
+                    dir="ltr"
+                    placeholder="توظيف-الذكاء-الاصطناعي"
+                    className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
+                  />
+                  <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                    .../lesson/{sanitizeCustomSlug(editLessonSlug) || editingLesson.id}
+                  </p>
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">معدّ الدرس (الاسم)</label>
-              <input
-                type="text"
-                value={editLessonResearcher}
-                onChange={e => setEditLessonResearcher(e.target.value)}
-                placeholder="مثال: الطالب امبارك العواد"
-                className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">معدّ الدرس (الاسم)</label>
+                  <input
+                    type="text"
+                    value={editLessonResearcher}
+                    onChange={e => setEditLessonResearcher(e.target.value)}
+                    placeholder="مثال: الطالب امبارك العواد"
+                    className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">خلاصة المحور</label>
-              <input
-                type="text"
-                value={editLessonSummary}
-                onChange={e => setEditLessonSummary(e.target.value)}
-                className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">خلاصة المحور</label>
+                  <input
+                    type="text"
+                    value={editLessonSummary}
+                    onChange={e => setEditLessonSummary(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
 
-            <MediaLinkField
-              label="الصورة المصغرة للدرس (Google Drive / مباشر / media)"
-              value={editLessonThumbnail}
-              onChange={setEditLessonThumbnail}
-              quickPath="media\images\example.jpg"
-              onCopied={(msg) => showAlert(msg)}
-            />
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">المحتوى النصي الأكاديمي</label>
-              <textarea
-                rows={5}
-                value={editLessonText}
-                onChange={e => setEditLessonText(e.target.value)}
-                className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
-              />
-            </div>
-
-            {/* Media Attachments (PDF, Video & Audio) */}
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3.5">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-amber-500" />
-                  <span>الملحقات (ملف PDF، الفيديو، والصوتيات):</span>
-                </p>
-                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-semibold">
-                  يدعم Google Drive والروابط المباشرة
-                </span>
-              </div>
-
-              {/* PDF Document */}
-              <div className="space-y-2 p-2.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/60">
-                <input
-                  type="text"
-                  placeholder="مثال: مطبوعة المقرر المعتمدة (PDF)"
-                  value={editLessonPdfTitle}
-                  onChange={e => setEditLessonPdfTitle(e.target.value)}
-                  className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-                />
                 <MediaLinkField
-                  label="رابط ملف PDF (Google Drive / مباشر / media)"
-                  value={editLessonPdfUrl}
-                  onChange={setEditLessonPdfUrl}
-                  quickPath="media\pdf\example.pdf"
-                  onCopied={(msg) => showAlert(msg)}
-                />
-              </div>
-
-              {/* Video URL & Video Thumbnail */}
-              <div className="space-y-2 p-2.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/60">
-                <input
-                  type="text"
-                  placeholder="مثال: تسجيل المحاضرة التفاعلية"
-                  value={editLessonVideoTitle}
-                  onChange={e => setEditLessonVideoTitle(e.target.value)}
-                  className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-                />
-                <MediaLinkField
-                  label="رابط فيديو الدرس (YouTube / Google Drive / media)"
-                  value={editLessonVideoUrl}
-                  onChange={setEditLessonVideoUrl}
-                  quickPath="media\videos\example.mp4"
-                  onCopied={(msg) => showAlert(msg)}
-                />
-                <MediaLinkField
-                  label="الصورة المصغرة للفيديو (Google Drive / مباشر / media)"
-                  value={editLessonVideoThumbnail}
-                  onChange={setEditLessonVideoThumbnail}
+                  label="الصورة المصغرة للدرس (Google Drive / مباشر / media)"
+                  value={editLessonThumbnail}
+                  onChange={setEditLessonThumbnail}
                   quickPath="media\images\example.jpg"
                   onCopied={(msg) => showAlert(msg)}
                 />
-              </div>
 
-              {/* Audio Track */}
-              <div className="space-y-2 p-2.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/60">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    placeholder="عنوان المحاضرة الصوتية"
-                    value={editLessonAudioTitle}
-                    onChange={e => setEditLessonAudioTitle(e.target.value)}
-                    className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-                  />
-                  <input
-                    type="text"
-                    placeholder="اسم المتحدث / المحاضر"
-                    value={editLessonAudioSpeaker}
-                    onChange={e => setEditLessonAudioSpeaker(e.target.value)}
-                    className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">المحتوى النصي الأكاديمي</label>
+                  <textarea
+                    rows={5}
+                    value={editLessonText}
+                    onChange={e => setEditLessonText(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                   />
                 </div>
-                <MediaLinkField
-                  label="رابط الملف الصوتي (Google Drive / مباشر / media)"
-                  value={editLessonAudioUrl}
-                  onChange={setEditLessonAudioUrl}
-                  quickPath="media\audios\example.mp3"
-                  onCopied={(msg) => showAlert(msg)}
-                />
+              </>
+            )}
+
+            {/* Media Attachments (PDF, Video & Audio) */}
+            {(isAdmin || canEditCurriculum || canManagePdfs || canManageMedia) && (
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-amber-500" />
+                    <span>الملحقات المتاحة حسب صلاحياتك:</span>
+                  </p>
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-semibold">
+                    يدعم Google Drive والروابط المباشرة
+                  </span>
+                </div>
+
+                {/* PDF Document */}
+                {(isAdmin || canEditCurriculum || canManagePdfs) && (
+                  <div className="space-y-2 p-2.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/60">
+                    <input
+                      type="text"
+                      placeholder="مثال: مطبوعة المقرر المعتمدة (PDF)"
+                      value={editLessonPdfTitle}
+                      onChange={e => setEditLessonPdfTitle(e.target.value)}
+                      className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                    />
+                    <MediaLinkField
+                      label="رابط ملف PDF (Google Drive / مباشر / media)"
+                      value={editLessonPdfUrl}
+                      onChange={setEditLessonPdfUrl}
+                      quickPath="media\pdf\example.pdf"
+                      onCopied={(msg) => showAlert(msg)}
+                    />
+                  </div>
+                )}
+
+                {/* Video & Audio */}
+                {(isAdmin || canEditCurriculum || canManageMedia) && (
+                  <>
+                    <div className="space-y-2 p-2.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/60">
+                      <input
+                        type="text"
+                        placeholder="مثال: تسجيل المحاضرة التفاعلية"
+                        value={editLessonVideoTitle}
+                        onChange={e => setEditLessonVideoTitle(e.target.value)}
+                        className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                      />
+                      <MediaLinkField
+                        label="رابط فيديو الدرس (YouTube / Google Drive / media)"
+                        value={editLessonVideoUrl}
+                        onChange={setEditLessonVideoUrl}
+                        quickPath="media\videos\example.mp4"
+                        onCopied={(msg) => showAlert(msg)}
+                      />
+                      <MediaLinkField
+                        label="الصورة المصغرة للفيديو (Google Drive / مباشر / media)"
+                        value={editLessonVideoThumbnail}
+                        onChange={setEditLessonVideoThumbnail}
+                        quickPath="media\images\example.jpg"
+                        onCopied={(msg) => showAlert(msg)}
+                      />
+                    </div>
+
+                    <div className="space-y-2 p-2.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/60">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          placeholder="عنوان المحاضرة الصوتية"
+                          value={editLessonAudioTitle}
+                          onChange={e => setEditLessonAudioTitle(e.target.value)}
+                          className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                        />
+                        <input
+                          type="text"
+                          placeholder="اسم المتحدث / المحاضر"
+                          value={editLessonAudioSpeaker}
+                          onChange={e => setEditLessonAudioSpeaker(e.target.value)}
+                          className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                        />
+                      </div>
+                      <MediaLinkField
+                        label="رابط الملف الصوتي (Google Drive / مباشر / media)"
+                        value={editLessonAudioUrl}
+                        onChange={setEditLessonAudioUrl}
+                        quickPath="media\audios\example.mp3"
+                        onCopied={(msg) => showAlert(msg)}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
-            </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
@@ -3567,7 +3839,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => {
                       setPermRole(item.role);
                       if (item.role === 'مساعد' && permAssignedRoles.length === 0) {
-                        setPermAssignedRoles(['edit_curriculum', 'manage_media', 'manage_pdfs']);
+                        setPermAssignedRoles(['add_subject_or_activity', 'manage_media', 'manage_pdfs']);
                       }
                     }}
                     className={`p-3 rounded-xl border text-right transition-all ${
@@ -3637,6 +3909,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     );
                   })}
                 </div>
+
+                {permRole === 'مساعد' && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                      نظام نشر الإضافات الجديدة (مادة / نشاط / درس):
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPermPublishMode('direct')}
+                        className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                          permPublishMode === 'direct'
+                            ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 font-bold'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <p className="text-xs font-bold">نشر الإضافة مباشرة</p>
+                        <p className="text-[10px] opacity-75">تظهر في المنصة فور الحفظ</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPermPublishMode('requires_approval')}
+                        className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                          permPublishMode === 'requires_approval'
+                            ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 font-bold'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <p className="text-xs font-bold">تستلزم تأكيد المشرف</p>
+                        <p className="text-[10px] opacity-75">تُعرض بعد موافقة المشرف</p>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -3789,7 +4095,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => {
                       setNewUserRole(r.role);
                       if (r.role === 'مساعد' && newUserAssignedRoles.length === 0) {
-                        setNewUserAssignedRoles(['edit_curriculum', 'manage_media', 'manage_pdfs']);
+                        setNewUserAssignedRoles(['add_subject_or_activity', 'manage_media', 'manage_pdfs']);
                       }
                     }}
                     className={`p-2.5 rounded-xl border text-right transition-all ${
@@ -3805,33 +4111,67 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-            {/* If Assistant: show assignable permissions */}
+            {/* If Assistant: show assignable permissions & publishMode */}
             {newUserRole === 'مساعد' && (
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-                <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                  المهام الموكلة للمساعد:
-                </p>
-                <div className="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto">
-                  {PERMISSION_OPTIONS.map(opt => {
-                    const checked = newUserAssignedRoles.includes(opt.id);
-                    return (
-                      <label key={opt.id} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => {
-                            if (checked) {
-                              setNewUserAssignedRoles(newUserAssignedRoles.filter(id => id !== opt.id));
-                            } else {
-                              setNewUserAssignedRoles([...newUserAssignedRoles, opt.id]);
-                            }
-                          }}
-                          className="rounded text-amber-500 focus:ring-amber-400"
-                        />
-                        <span>{opt.label}</span>
-                      </label>
-                    );
-                  })}
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                    المهام الموكلة للمساعد:
+                  </p>
+                  <div className="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto">
+                    {PERMISSION_OPTIONS.map(opt => {
+                      const checked = newUserAssignedRoles.includes(opt.id);
+                      return (
+                        <label key={opt.id} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              if (checked) {
+                                setNewUserAssignedRoles(newUserAssignedRoles.filter(id => id !== opt.id));
+                              } else {
+                                setNewUserAssignedRoles([...newUserAssignedRoles, opt.id]);
+                              }
+                            }}
+                            className="rounded text-amber-500 focus:ring-amber-400"
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                  <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                    وضع نشر الإضافات (مادة أو نشاط أو درس):
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNewUserPublishMode('direct')}
+                      className={`p-2 rounded-xl border text-right transition-all cursor-pointer ${
+                        newUserPublishMode === 'direct'
+                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 font-bold'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <p className="text-xs font-bold">نشر الإضافة مباشرة</p>
+                      <p className="text-[10px] opacity-75">تنشر فوراً بدون انتظار</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewUserPublishMode('requires_approval')}
+                      className={`p-2 rounded-xl border text-right transition-all cursor-pointer ${
+                        newUserPublishMode === 'requires_approval'
+                          ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 font-bold'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <p className="text-xs font-bold">تستلزم تأكيد المشرف</p>
+                      <p className="text-[10px] opacity-75">تنتظر موافقة المشرف العام</p>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -4030,6 +4370,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               >
                 <Save className="w-4 h-4" />
                 <span>حفظ التعديلات والصورة</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Restore All Semesters Modal */}
+      {showRestoreConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+          <div className="w-full max-w-md p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <RotateCcw className="w-5 h-5 text-amber-500" />
+              <span>تأكيد استرجاع الفصول الأربعة الكاملة</span>
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              هل تريد استرجاع جميع الفصول الأربعة والمواد الـ 18 الرسمية كاملة مع الحفاظ على تعديلاتك الحالية؟
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowRestoreConfirm(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={executeRestoreAllSemesters}
+                className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
+              >
+                نعم، استرجاع وحفظ
               </button>
             </div>
           </div>

@@ -5,7 +5,6 @@ import { UserProfileModal } from './UserProfileModal';
 import { PlatformInfo } from '../types';
 import { 
   Search, 
-  Sparkles,
   ShieldCheck,
   GraduationCap,
   ChevronDown,
@@ -18,7 +17,7 @@ import {
 interface NavbarProps {
   onOpenSearch: () => void;
   onOpenAuth: () => void;
-  onOpenTutor: () => void;
+  onOpenTutor?: () => void;
   onOpenSettings?: () => void;
   onOpenPlatformControl?: () => void;
   platformInfo?: PlatformInfo;
@@ -28,8 +27,6 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({
   onOpenSearch,
-  onOpenAuth,
-  onOpenTutor,
   onOpenSettings,
   onOpenPlatformControl,
   platformInfo,
@@ -37,10 +34,16 @@ export const Navbar: React.FC<NavbarProps> = ({
   setCurrentView
 }) => {
   const { t, isRtl } = useLanguage();
-  const { user, isAdmin, isAssistant, canEditCurriculum, logout } = useAuth();
+  const {
+    user,
+    isAdmin,
+    isAssistant,
+    hasAnyAdminPermission,
+    canManagePlatformSettings,
+    logout
+  } = useAuth();
   const vis = platformInfo?.componentsVisibility;
   const showSearch = vis?.showSearchBar !== false;
-  const showAiTutor = vis?.showAiTutor !== false;
 
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -82,11 +85,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           </button>
 
-          {/* Zone 2: 4-5 Concise Single-line Nav Links (whitespace-nowrap shrink-0) */}
+          {/* Zone 2: Concise Single-line Nav Links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
             <button
               onClick={() => setCurrentView('home')}
-              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 ${
+              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 cursor-pointer ${
                 currentView === 'home'
                   ? 'border-amber-600 text-slate-900 dark:text-white font-semibold'
                   : 'border-transparent'
@@ -97,7 +100,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               onClick={() => setCurrentView('semesters')}
-              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 ${
+              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 cursor-pointer ${
                 currentView === 'semesters'
                   ? 'border-amber-600 text-slate-900 dark:text-white font-semibold'
                   : 'border-transparent'
@@ -108,7 +111,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               onClick={() => setCurrentView('library')}
-              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 ${
+              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 cursor-pointer ${
                 currentView === 'library'
                   ? 'border-amber-600 text-slate-900 dark:text-white font-semibold'
                   : 'border-transparent'
@@ -119,7 +122,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               onClick={() => setCurrentView('about')}
-              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 ${
+              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 cursor-pointer ${
                 currentView === 'about'
                   ? 'border-amber-600 text-slate-900 dark:text-white font-semibold'
                   : 'border-transparent'
@@ -128,23 +131,21 @@ export const Navbar: React.FC<NavbarProps> = ({
               حول المنصة
             </button>
 
-            {user && (
-              <button
-                onClick={() => setCurrentView('student-dashboard')}
-                className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 ${
-                  currentView === 'student-dashboard'
-                    ? 'border-amber-600 text-slate-900 dark:text-white font-semibold'
-                    : 'border-transparent'
-                }`}
-              >
-                {t('studentDashboard')}
-              </button>
-            )}
+            <button
+              onClick={() => setCurrentView('student-dashboard')}
+              className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 cursor-pointer ${
+                currentView === 'student-dashboard'
+                  ? 'border-amber-600 text-slate-900 dark:text-white font-semibold'
+                  : 'border-transparent'
+              }`}
+            >
+              {t('studentDashboard')}
+            </button>
 
-            {canEditCurriculum && (
+            {user && hasAnyAdminPermission && (
               <button
                 onClick={() => setCurrentView('admin-dashboard')}
-                className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 ${
+                className={`hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 pb-1 border-b-2 cursor-pointer ${
                   currentView === 'admin-dashboard'
                     ? 'border-amber-600 text-slate-900 dark:text-white font-semibold'
                     : 'border-transparent'
@@ -155,7 +156,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </nav>
 
-          {/* Zone 3: Actions & Utilities (shrink-0, compact on mobile to never push buttons off-screen) */}
+          {/* Zone 3: Actions & Utilities */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Quick search button */}
             {showSearch && (
@@ -168,8 +169,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
-            {/* Platform Settings & Control Cards Button (Logged-in Users) */}
-            {user && onOpenSettings && (
+            {/* Platform Settings & Control Cards Button (Strictly Authorized Users Only) */}
+            {user && canManagePlatformSettings && onOpenSettings && (
               <button
                 type="button"
                 onClick={onOpenSettings}
@@ -181,20 +182,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
-            {/* AI Tutor Quick Access Button */}
-            {showAiTutor && (
-              <button
-                onClick={onOpenTutor}
-                title={t('academicTutor')}
-                className="hidden md:flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>{t('academicTutor')}</span>
-              </button>
-            )}
-
-            {/* User Session Action */}
-            {user ? (
+            {/* User Session Action (Only shown when logged in; discrete login lives at bottom) */}
+            {user && (
               <div className="relative" ref={userMenuRef}>
                 <button
                   type="button"
@@ -252,7 +241,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <span>{t('studentDashboard')}</span>
                     </button>
 
-                    {onOpenSettings && (
+                    {canManagePlatformSettings && onOpenSettings && (
                       <button
                         type="button"
                         onClick={() => {
@@ -266,8 +255,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </button>
                     )}
 
-                    {/* Admin or Assistant Dashboard link (Only for promoted accounts) */}
-                    {canEditCurriculum && (
+                    {/* Admin or Assistant Dashboard link (Only when granted specific permissions) */}
+                    {hasAnyAdminPermission && (
                       <>
                         <button
                           type="button"
@@ -280,7 +269,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           <ShieldCheck className="w-4 h-4 text-amber-600" />
                           <span>{isAdmin ? 'لوحة تحكم المشرف العام' : 'لوحة تحكم المساعد'}</span>
                         </button>
-                        {onOpenPlatformControl && (
+                        {canManagePlatformSettings && onOpenPlatformControl && (
                           <button
                             type="button"
                             onClick={() => {
@@ -310,14 +299,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                 )}
               </div>
-            ) : (
-              <button
-                onClick={onOpenAuth}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 border border-amber-600/30 shadow-xs transition-all duration-200 cursor-pointer whitespace-nowrap active:scale-95"
-              >
-                <ShieldCheck className="w-4 h-4 text-slate-950 shrink-0" />
-                <span>دخول</span>
-              </button>
             )}
 
           </div>
@@ -331,7 +312,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         onClose={() => setIsProfileModalOpen(false)}
       />
 
-      {/* Mobile Dropdown Navigation Bar (Only on standalone pages like student-dashboard/about; hidden on home to avoid duplicate bars) */}
+      {/* Mobile Dropdown Navigation Bar */}
       {currentView !== 'home' && currentView !== 'semesters' && (
         <div className="flex md:hidden items-center justify-between gap-2 py-2 px-3 border-t border-stone-100 bg-stone-50 text-xs">
           <div className="relative flex-1">
@@ -344,22 +325,15 @@ export const Navbar: React.FC<NavbarProps> = ({
               <option value="semesters">📚 الفصول والمقررات الدراسية</option>
               <option value="library">📖 المكتبة الرقمية التخصصية</option>
               <option value="about">🏛️ حول المنصة والطلبة الباحثين</option>
-              {user && <option value="student-dashboard">🎓 لوحة متابعة الطالب</option>}
-              {canEditCurriculum && <option value="admin-dashboard">{isAdmin ? '🛡️ لوحة تحكم المشرف العام' : '🛡️ لوحة المساعد'}</option>}
+              <option value="student-dashboard">🎓 لوحة تحكم الطالب</option>
+              {user && hasAnyAdminPermission && (
+                <option value="admin-dashboard">
+                  {isAdmin ? '🛡️ لوحة تحكم المشرف العام' : '🛡️ لوحة المساعد'}
+                </option>
+              )}
             </select>
             <ChevronDown className="w-4 h-4 text-amber-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
-
-          {showAiTutor && (
-            <button
-              onClick={onOpenTutor}
-              className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-700 font-bold text-xs flex items-center gap-1 shrink-0 cursor-pointer"
-              title="المساعد الذكي"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span className="text-[11px]">المساعد</span>
-            </button>
-          )}
         </div>
       )}
     </header>

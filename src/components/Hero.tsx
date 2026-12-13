@@ -7,15 +7,13 @@ import {
   Video, 
   GraduationCap, 
   Search, 
-  Sparkles, 
   ArrowLeft, 
   ArrowRight,
   PlayCircle,
   Building2,
   Award,
   Edit3,
-  Download,
-  Image as ImageIcon
+  Download
 } from 'lucide-react';
 import { resolveImageUrl, getGoogleDriveImageFallbackUrl } from '../utils/mediaUrl';
 import { PlatformInfo } from '../types';
@@ -25,7 +23,7 @@ interface HeroProps {
   onExploreSemesters: () => void;
   onOpenVideoIntro: () => void;
   onEditIntroVideo?: () => void;
-  onOpenTutor: () => void;
+  onOpenTutor?: () => void;
   onOpenDeployment?: () => void;
   heroImage?: string;
   onEditHeroImage?: () => void;
@@ -43,20 +41,23 @@ export const Hero: React.FC<HeroProps> = ({
   onExploreSemesters,
   onOpenVideoIntro,
   onEditIntroVideo,
-  onOpenTutor,
   onOpenDeployment,
   heroImage,
   onEditHeroImage,
   platformInfo,
   stats
 }) => {
-  const { canEditCurriculum, isProjectEnvironment } = useAuth();
+  const {
+    canEditCurriculum,
+    canManagePlatformSettings,
+    isAuthorizedRoot,
+    isProjectEnvironment
+  } = useAuth();
   const { isRtl } = useLanguage();
   const rawHero = platformInfo?.heroImage || heroImage;
   const displayHeroImage = resolveImageUrl(rawHero) || '/src/assets/images/hero_chariaa_digital_1791918826933.jpg';
   const vis = platformInfo?.componentsVisibility;
   const showSearch = vis?.showSearchBar !== false;
-  const showAiTutor = vis?.showAiTutor !== false;
   const showHeroStats = vis?.showHeroStats !== false;
 
   return (
@@ -128,7 +129,7 @@ export const Hero: React.FC<HeroProps> = ({
                   <PlayCircle className="w-4 h-4 text-amber-600" />
                   <span>الفيديو التعريفي بالماستر</span>
                 </button>
-                {canEditCurriculum && onEditIntroVideo && (
+                {(canManagePlatformSettings || canEditCurriculum) && onEditIntroVideo && (
                   <button
                     onClick={onEditIntroVideo}
                     className="p-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-800 transition-all cursor-pointer"
@@ -139,18 +140,8 @@ export const Hero: React.FC<HeroProps> = ({
                 )}
               </div>
 
-              {showAiTutor && (
-                <button
-                  onClick={onOpenTutor}
-                  className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-500/30 text-amber-900 font-semibold text-xs transition-colors cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4 text-amber-600" />
-                  <span>المساعد الذكي للماستر</span>
-                </button>
-              )}
-
-              {/* Single dedicated download button on Home Page - Preview Environment only */}
-              {isProjectEnvironment && onOpenDeployment && (
+              {/* Single dedicated download button - Authorized Supervisor Only */}
+              {isAuthorizedRoot && isProjectEnvironment && onOpenDeployment && (
                 <button
                   onClick={onOpenDeployment}
                   className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-md transition-all cursor-pointer"
@@ -185,8 +176,8 @@ export const Hero: React.FC<HeroProps> = ({
               />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent pointer-events-none" />
 
-              {/* Edit Hero Image Button (Supervisor / Assistant) */}
-              {canEditCurriculum && onEditHeroImage && (
+              {/* Edit Hero Image Button (Authorized Supervisor / Assistant Only) */}
+              {(canManagePlatformSettings || canEditCurriculum) && onEditHeroImage && (
                 <button
                   type="button"
                   onClick={onEditHeroImage}

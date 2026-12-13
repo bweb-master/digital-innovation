@@ -15,7 +15,7 @@ import {
   isFullDashboardRootEmail,
   timingSafeEqualStr,
 } from './src/utils/passwordCrypto.js';
-import type { Semester, User, UserRole, StudentProgress, LessonComment, PlatformInfo, StudentResearcher } from './src/types/index.js';
+import type { Semester, User, UserRole, StudentProgress, LessonComment, PlatformInfo, StudentResearcher, AssistantPublishMode, Subject, Lesson } from './src/types/index.js';
 
 dotenv.config();
 
@@ -54,6 +54,7 @@ let studentProgress: Record<string, StudentProgress> = {
   'user-student': {
     userId: 'user-student',
     completedLessonIds: ['l-quran-1', 'l-nlp-1'],
+    visitedLessonIds: ['l-quran-1', 'l-nlp-1', 'l-quran-2'],
     lastLessonId: 'l-quran-2',
     lastSubjectId: 's1-quran-ai',
     quizScores: { 'l-quran-1': 100 },
@@ -77,9 +78,160 @@ let comments: Record<string, LessonComment[]> = {
   ]
 };
 
+function normalizePublishMode(val?: string | null): AssistantPublishMode {
+  return val === 'requires_approval' ? 'requires_approval' : 'direct';
+}
+
 function sanitizeUser(u: StoredUser): User {
   const { passwordHash: _removed, ...safe } = u;
-  return safe;
+  return {
+    ...safe,
+    publishMode: normalizePublishMode(safe.publishMode)
+  };
+}
+
+function isSupervisorUser(u?: User | null): boolean {
+  if (!u) return false;
+  return u.role === 'مشرف' || isRootSupervisorEmail(u.email);
+}
+
+function hasAnyStaffPermission(u: User | null | undefined, allowedPerms: string[]): boolean {
+  if (!u) return false;
+  if (isSupervisorUser(u)) return true;
+  if (u.role !== 'مساعد') return false;
+  const roles = Array.isArray(u.assignedRoles) ? u.assignedRoles : [];
+  return allowedPerms.some(p => roles.includes(p));
+}
+
+function filterVisibleSemesters(all: Semester[], authUser?: User | null): Semester[] {
+  if (authUser && isSupervisorUser(authUser)) return all;
+  return all.map(sem => ({
+    ...sem,
+    subjects: (sem.subjects || [])
+      .filter(sub => sub.approvalStatus !== 'pending' || (authUser && sub.submittedByUserId === authUser.id))
+      .map(sub => ({
+        ...sub,
+        lessons: (sub.lessons || []).filter(
+          les => les.approvalStatus !== 'pending' || (authUser && les.submittedByUserId === authUser.id)
+        )
+      }))
+  }));
+}
+
+function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authUser: User): Semester[] {
+  let fullIncoming = incoming;
+  if (incoming.length < 4) {
+    fullIncoming = initialSemesters.map(base => {
+      const inc = incoming.find(s => s.id === base.id);
+      if (inc) return inc;
+      const cur = current.find(s => s.id === base.id);
+      return cur || base;
+    });
+  }
+
+  if (isSupervisorUser(authUser)) {
+    return fullIncoming;
+  }
+
+  const now = new Date().toISOString();
+  const requiresApproval = normalizePublishMode(authUser.publishMode) === 'requires_approval';
+  const canEditExisting = hasAnyStaffPermission(authUser, ['edit_curriculum']);
+  const submitterName = `${authUser.firstName} ${authUser.lastName}`.trim();
+
+  const curSubMap = new Map<string, Subject>();
+  const curLessonMap = new Map<string, Lesson>();
+  for (const sem of current) {
+    for (const sub of sem.subjects || []) {
+      curSubMap.set(sub.id, sub);
+      for (const les of sub.lessons || []) {
+        curLessonMap.set(les.id, les);
+      }
+    }
+  }
+
+  return fullIncoming.map(incSem => {
+    const curSem = current.find(s => s.id === incSem.id);
+    const incSubIds = new Set((incSem.subjects || []).map(s => s.id));
+
+    const processedSubjects: Subject[] = (incSem.subjects || []).map(sub => {
+      const existingSub = curSubMap.get(sub.id);
+      const processedLessons: Lesson[] = (sub.lessons || []).map(les => {
+        const existingLes = curLessonMap.get(les.id);
+        if (existingLes) {
+          return {
+            ...les,
+            approvalStatus: existingLes.approvalStatus,
+            submittedByUserId: existingLes.submittedByUserId,
+            submittedByName: existingLes.submittedByName,
+            submittedAt: existingLes.submittedAt
+          };
+        }
+        return requiresApproval
+          ? {
+              ...les,
+              approvalStatus: 'pending',
+              submittedByUserId: authUser.id,
+              submittedByName: submitterName,
+              submittedAt: now
+            }
+          : { ...les, approvalStatus: 'approved' };
+      });
+
+      if (existingSub) {
+        const incLessonIds = new Set(processedLessons.map(l => l.id));
+        for (const oldLes of existingSub.lessons || []) {
+          if (!incLessonIds.has(oldLes.id)) {
+            const isOthersPending = oldLes.approvalStatus === 'pending' && oldLes.submittedByUserId !== authUser.id;
+            if (isOthersPending || !canEditExisting) {
+              processedLessons.push(oldLes);
+            }
+          }
+        }
+        return {
+          ...sub,
+          approvalStatus: existingSub.approvalStatus,
+          submittedByUserId: existingSub.submittedByUserId,
+          submittedByName: existingSub.submittedByName,
+          submittedAt: existingSub.submittedAt,
+          lessons: processedLessons
+        };
+      }
+
+      const finalNewSubLessons = requiresApproval
+        ? processedLessons.map(l => ({
+            ...l,
+            approvalStatus: 'pending' as const,
+            submittedByUserId: authUser.id,
+            submittedByName: submitterName,
+            submittedAt: now
+          }))
+        : processedLessons;
+
+      return requiresApproval
+        ? {
+            ...sub,
+            approvalStatus: 'pending',
+            submittedByUserId: authUser.id,
+            submittedByName: submitterName,
+            submittedAt: now,
+            lessons: finalNewSubLessons
+          }
+        : { ...sub, approvalStatus: 'approved', lessons: finalNewSubLessons };
+    });
+
+    if (curSem) {
+      for (const oldSub of curSem.subjects || []) {
+        if (!incSubIds.has(oldSub.id)) {
+          const isOthersPending = oldSub.approvalStatus === 'pending' && oldSub.submittedByUserId !== authUser.id;
+          if (isOthersPending || !canEditExisting) {
+            processedSubjects.push(oldSub);
+          }
+        }
+      }
+    }
+
+    return { ...incSem, subjects: processedSubjects };
+  });
 }
 
 // Persistent Disk Storage
@@ -137,10 +289,10 @@ function savePersistedData() {
     };
     fs.writeFileSync(DB_FILE, JSON.stringify(payload, null, 2), 'utf-8');
 
-    // Sync public curriculum/info JSON (never sync users or sessions to public/)
+    // Sync public curriculum/info JSON (only approved content, never users/sessions or pending drafts)
     const publicDataDir = path.join(process.cwd(), 'public', 'data');
     if (!fs.existsSync(publicDataDir)) fs.mkdirSync(publicDataDir, { recursive: true });
-    fs.writeFileSync(path.join(publicDataDir, 'curriculum.json'), JSON.stringify(semesters, null, 2), 'utf-8');
+    fs.writeFileSync(path.join(publicDataDir, 'curriculum.json'), JSON.stringify(filterVisibleSemesters(semesters, null), null, 2), 'utf-8');
     fs.writeFileSync(path.join(publicDataDir, 'platform-info.json'), JSON.stringify(platformInfo, null, 2), 'utf-8');
 
     const distDataDir = path.join(process.cwd(), 'dist', 'data');
@@ -386,46 +538,9 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/register', async (req: Request, res: Response) => {
-  const { firstName, lastName, gender, email, password } = req.body || {};
-  if (!firstName?.trim() || !lastName?.trim() || !email?.trim() || !password) {
-    return res.status(400).json({ error: 'يرجى ملء جميع الحقول الإلزامية' });
-  }
-  if (String(password).length < 6) {
-    return res.status(400).json({ error: 'كلمة المرور يجب ألا تقل عن 6 أحرف' });
-  }
-
-  const normalized = normalizeEmail(email);
-  if (isRootSupervisorEmail(normalized)) {
-    return res.status(403).json({ error: 'هذا البريد مخصص للإشراف العام ولا يمكن تسجيله من الواجهة العامة' });
-  }
-
-  const existingUser = users.find(u => normalizeEmail(u.email) === normalized);
-  if (existingUser) {
-    return res.status(400).json({ error: 'هذا البريد الإلكتروني مسجل بالفعل' });
-  }
-
-  const pwHash = await hashPassword(String(password));
-  const newUser: StoredUser = {
-    id: `usr-${Date.now()}-${generateRandomToken(4)}`,
-    firstName: firstName.trim(),
-    lastName: lastName.trim(),
-    gender: gender === 'أنثى' ? 'أنثى' : 'ذكر',
-    email: normalized,
-    role: 'طالب',
-    assignedRoles: [],
-    passwordHash: pwHash,
-    studentId: `M-${Math.floor(1000 + Math.random() * 9000)}`,
-    createdAt: new Date().toISOString()
-  };
-
-  users.push(newUser);
-  savePersistedData();
-  const token = createSessionToken(newUser.id);
-  res.status(201).json({
-    user: sanitizeUser(newUser),
-    token,
-    message: 'تم إنشاء الحساب وحفظه في قاعدة البيانات بنجاح'
+app.post('/api/auth/register', (_req: Request, res: Response) => {
+  return res.status(403).json({
+    error: 'تم إيقاف التسجيل الجديد؛ يتم إنشاء الحسابات من قبل المشرف العام فقط عبر لوحة الإدارة.'
   });
 });
 
@@ -485,6 +600,7 @@ app.post('/api/users', async (req: Request, res: Response) => {
   const allowedRole: UserRole =
     input.role === 'مشرف' || input.role === 'مساعد' || input.role === 'طالب' ? input.role : 'طالب';
   const assignedRoles = allowedRole === 'مساعد' && Array.isArray(input.assignedRoles) ? input.assignedRoles : [];
+  const publishMode: AssistantPublishMode = allowedRole === 'مساعد' ? normalizePublishMode(input.publishMode) : 'direct';
 
   if (existingIdx !== -1) {
     const pwHash = rawPassword.length >= 6 ? await hashPassword(rawPassword) : users[existingIdx].passwordHash;
@@ -495,6 +611,7 @@ app.post('/api/users', async (req: Request, res: Response) => {
       gender: input.gender === 'أنثى' ? 'أنثى' : 'ذكر',
       role: allowedRole,
       assignedRoles,
+      publishMode,
       passwordHash: pwHash
     };
     savePersistedData();
@@ -510,6 +627,7 @@ app.post('/api/users', async (req: Request, res: Response) => {
     email: normalized,
     role: allowedRole,
     assignedRoles,
+    publishMode,
     passwordHash: pwHash,
     studentId: allowedRole === 'مشرف' ? 'ADMIN-SDI-01' : `M-${Math.floor(1000 + Math.random() * 9000)}`,
     createdAt: new Date().toISOString()
@@ -527,7 +645,7 @@ app.patch('/api/users/:id/role', (req: Request, res: Response) => {
   }
 
   const { id } = req.params;
-  const { role, assignedRoles } = req.body || {};
+  const { role, assignedRoles, publishMode } = req.body || {};
   const targetUser = users.find(u => u.id === id);
   if (!targetUser) return res.status(404).json({ error: 'المستخدم غير موجود' });
 
@@ -540,8 +658,16 @@ app.patch('/api/users/:id/role', (req: Request, res: Response) => {
   }
   if (targetUser.role === 'طالب') {
     targetUser.assignedRoles = [];
-  } else if (Array.isArray(assignedRoles)) {
-    targetUser.assignedRoles = assignedRoles;
+    targetUser.publishMode = 'direct';
+  } else {
+    if (Array.isArray(assignedRoles)) {
+      targetUser.assignedRoles = assignedRoles;
+    }
+    if (targetUser.role === 'مساعد' && publishMode !== undefined) {
+      targetUser.publishMode = normalizePublishMode(publishMode);
+    } else if (targetUser.role === 'مشرف') {
+      targetUser.publishMode = 'direct';
+    }
   }
 
   savePersistedData();
@@ -594,14 +720,15 @@ app.delete('/api/users/:id', (req: Request, res: Response) => {
 });
 
 // Semesters & Curriculum Routes
-app.get('/api/semesters', (_req: Request, res: Response) => {
-  res.json({ semesters });
+app.get('/api/semesters', (req: Request, res: Response) => {
+  const auth = authenticateReq(req);
+  res.json({ semesters: filterVisibleSemesters(semesters, auth?.user) });
 });
 
 app.put('/api/semesters', (req: Request, res: Response) => {
   const auth = authenticateReq(req);
-  if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-    return res.status(403).json({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المعتمدين فقط' });
+  if (!auth || !hasAnyStaffPermission(auth.user, ['edit_curriculum', 'add_subject_or_activity', 'manage_media', 'manage_pdfs', 'manage_quizzes'])) {
+    return res.status(403).json({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المصرح لهم فقط' });
   }
 
   const { data } = req.body || {};
@@ -609,20 +736,14 @@ app.put('/api/semesters', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'بيانات غير صالحة' });
   }
 
-  let fullSemesters = data as Semester[];
-  if (fullSemesters.length < 4) {
-    fullSemesters = initialSemesters.map(base => {
-      const inc = fullSemesters.find(s => s.id === base.id);
-      if (inc) return inc;
-      const cur = semesters.find(s => s.id === base.id);
-      return cur || base;
-    });
-  }
-
+  const sanitizedIncoming = mergeSemestersWithRBAC(semesters, data as Semester[], auth.user);
   recordBackup('semesters', semesters);
-  semesters = fullSemesters;
+  semesters = sanitizedIncoming;
   savePersistedData();
-  return res.json({ semesters, message: 'تم حفظ تعديلات المنصة والمقررات مع نسخة احتياطية تلقائية بنجاح ✅' });
+  const msg = !isSupervisorUser(auth.user) && normalizePublishMode(auth.user.publishMode) === 'requires_approval'
+    ? 'تم حفظ الإضافة في قائمة انتظار تأكيد المشرف العام بنجاح ✅'
+    : 'تم حفظ تعديلات المنصة والمقررات مع نسخة احتياطية تلقائية بنجاح ✅';
+  return res.json({ semesters: filterVisibleSemesters(semesters, auth.user), message: msg });
 });
 
 // Platform Info & Student Researchers Routes
@@ -632,14 +753,17 @@ app.get('/api/platform-info', (_req: Request, res: Response) => {
 
 app.put('/api/platform-info', (req: Request, res: Response) => {
   const auth = authenticateReq(req);
-  if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-    return res.status(403).json({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المعتمدين فقط' });
+  if (!auth || !hasAnyStaffPermission(auth.user, ['manage_platform_settings', 'manage_researchers'])) {
+    return res.status(403).json({ error: 'صلاحية تعديل إعدادات المنصة مخصصة للمشرفين والمساعدين المصرح لهم فقط' });
   }
 
   const { data } = req.body || {};
   if (data && typeof data === 'object') {
     recordBackup('platform_info', platformInfo);
-    platformInfo = { ...platformInfo, ...data };
+    const canManagePlatform = hasAnyStaffPermission(auth.user, ['manage_platform_settings']);
+    platformInfo = canManagePlatform
+      ? { ...platformInfo, ...data }
+      : { ...platformInfo, researchers: Array.isArray(data.researchers) ? data.researchers : platformInfo.researchers };
     savePersistedData();
     return res.json({ platformInfo, message: 'تم تحديث بيانات ومعلومات المنصة بنجاح ✅' });
   }
@@ -687,8 +811,8 @@ app.post('/api/backups/restore', (req: Request, res: Response) => {
 
 app.post('/api/researchers', (req: Request, res: Response) => {
   const auth = authenticateReq(req);
-  if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-    return res.status(403).json({ error: 'غير مصرح بالتعديل' });
+  if (!auth || !hasAnyStaffPermission(auth.user, ['manage_researchers'])) {
+    return res.status(403).json({ error: 'غير مصرح بإدارة بطاقات الباحثين' });
   }
 
   const { researcher } = req.body || {};
@@ -707,8 +831,8 @@ app.post('/api/researchers', (req: Request, res: Response) => {
 
 app.put('/api/researchers/:id', (req: Request, res: Response) => {
   const auth = authenticateReq(req);
-  if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-    return res.status(403).json({ error: 'غير مصرح بالتعديل' });
+  if (!auth || !hasAnyStaffPermission(auth.user, ['manage_researchers'])) {
+    return res.status(403).json({ error: 'غير مصرح بإدارة بطاقات الباحثين' });
   }
 
   const { id } = req.params;
@@ -723,8 +847,8 @@ app.put('/api/researchers/:id', (req: Request, res: Response) => {
 
 app.delete('/api/researchers/:id', (req: Request, res: Response) => {
   const auth = authenticateReq(req);
-  if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-    return res.status(403).json({ error: 'غير مصرح بالتعديل' });
+  if (!auth || !hasAnyStaffPermission(auth.user, ['manage_researchers'])) {
+    return res.status(403).json({ error: 'غير مصرح بإدارة بطاقات الباحثين' });
   }
 
   const { id } = req.params;
@@ -739,31 +863,36 @@ app.delete('/api/researchers/:id', (req: Request, res: Response) => {
 // Subject & Lesson CRUD helper
 app.post('/api/subjects', (req: Request, res: Response) => {
   const auth = authenticateReq(req);
-  if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-    return res.status(403).json({ error: 'غير مصرح بالتعديل' });
+  if (!auth || !hasAnyStaffPermission(auth.user, ['add_subject_or_activity', 'edit_curriculum'])) {
+    return res.status(403).json({ error: 'غير مصرح بإضافة مواد دراسية' });
   }
 
   const { semesterId, subject } = req.body || {};
   const semester = semesters.find(s => s.id === semesterId);
   if (!semester) return res.status(404).json({ error: 'الفصل غير موجود' });
 
+  const needsApproval = !isSupervisorUser(auth.user) && normalizePublishMode(auth.user.publishMode) === 'requires_approval';
   recordBackup('semesters', semesters);
-  const newSubject = {
+  const newSubject: Subject = {
     ...subject,
     id: subject.id || `subj-${Date.now()}`,
     semesterId,
-    lessons: subject.lessons || []
+    lessons: subject.lessons || [],
+    approvalStatus: needsApproval ? 'pending' : 'approved',
+    submittedByUserId: needsApproval ? auth.user.id : undefined,
+    submittedByName: needsApproval ? `${auth.user.firstName} ${auth.user.lastName}`.trim() : undefined,
+    submittedAt: needsApproval ? new Date().toISOString() : undefined
   };
 
   semester.subjects.push(newSubject);
   savePersistedData();
-  res.status(201).json({ subject: newSubject, semesters });
+  res.status(201).json({ subject: newSubject, semesters: filterVisibleSemesters(semesters, auth.user) });
 });
 
 app.post('/api/lessons', (req: Request, res: Response) => {
   const auth = authenticateReq(req);
-  if (!auth || (auth.user.role !== 'مشرف' && auth.user.role !== 'مساعد' && !isRootSupervisorEmail(auth.user.email))) {
-    return res.status(403).json({ error: 'غير مصرح بالتعديل' });
+  if (!auth || !hasAnyStaffPermission(auth.user, ['add_subject_or_activity', 'edit_curriculum'])) {
+    return res.status(403).json({ error: 'غير مصرح بإضافة دروس أو أنشطة' });
   }
 
   const { subjectId, lesson } = req.body || {};
@@ -778,8 +907,9 @@ app.post('/api/lessons', (req: Request, res: Response) => {
 
   if (!targetSubject) return res.status(404).json({ error: 'المادة غير موجودة' });
 
+  const needsApproval = !isSupervisorUser(auth.user) && normalizePublishMode(auth.user.publishMode) === 'requires_approval';
   recordBackup('semesters', semesters);
-  const newLesson = {
+  const newLesson: Lesson = {
     ...lesson,
     id: lesson.id || `les-${Date.now()}`,
     subjectId,
@@ -787,12 +917,16 @@ app.post('/api/lessons', (req: Request, res: Response) => {
     sections: lesson.sections || [],
     pdfs: lesson.pdfs || [],
     videos: lesson.videos || [],
-    quiz: lesson.quiz || []
+    quiz: lesson.quiz || [],
+    approvalStatus: needsApproval ? 'pending' : 'approved',
+    submittedByUserId: needsApproval ? auth.user.id : undefined,
+    submittedByName: needsApproval ? `${auth.user.firstName} ${auth.user.lastName}`.trim() : undefined,
+    submittedAt: needsApproval ? new Date().toISOString() : undefined
   };
 
   targetSubject.lessons.push(newLesson);
   savePersistedData();
-  res.status(201).json({ lesson: newLesson, semesters });
+  res.status(201).json({ lesson: newLesson, semesters: filterVisibleSemesters(semesters, auth.user) });
 });
 
 // Comments & Discussions
@@ -840,10 +974,14 @@ app.get('/api/progress/:userId', (req: Request, res: Response) => {
   const progress = studentProgress[userId] || {
     userId,
     completedLessonIds: [],
+    visitedLessonIds: [],
     quizScores: {},
     downloadedPdfs: [],
     updatedAt: new Date().toISOString()
   };
+  if (!Array.isArray(progress.visitedLessonIds)) {
+    progress.visitedLessonIds = [...progress.completedLessonIds];
+  }
   res.json({ progress });
 });
 
@@ -859,6 +997,7 @@ app.post('/api/progress/toggle-lesson', (req: Request, res: Response) => {
     studentProgress[userId] = {
       userId,
       completedLessonIds: [],
+      visitedLessonIds: [],
       quizScores: {},
       downloadedPdfs: [],
       updatedAt: new Date().toISOString()
@@ -866,11 +1005,15 @@ app.post('/api/progress/toggle-lesson', (req: Request, res: Response) => {
   }
 
   const p = studentProgress[userId];
+  if (!Array.isArray(p.visitedLessonIds)) p.visitedLessonIds = [...p.completedLessonIds];
   const exists = p.completedLessonIds.includes(lessonId);
   if (exists) {
     p.completedLessonIds = p.completedLessonIds.filter(id => id !== lessonId);
   } else {
     p.completedLessonIds.push(lessonId);
+  }
+  if (!p.visitedLessonIds.includes(lessonId)) {
+    p.visitedLessonIds.push(lessonId);
   }
   p.lastLessonId = lessonId;
   if (subjectId) p.lastSubjectId = subjectId;
@@ -892,30 +1035,74 @@ app.post('/api/progress/quiz-result', (req: Request, res: Response) => {
     studentProgress[userId] = {
       userId,
       completedLessonIds: [],
+      visitedLessonIds: [],
       quizScores: {},
       downloadedPdfs: [],
       updatedAt: new Date().toISOString()
     };
   }
 
-  studentProgress[userId].quizScores[lessonId] = score;
-  if (score >= 60 && !studentProgress[userId].completedLessonIds.includes(lessonId)) {
-    studentProgress[userId].completedLessonIds.push(lessonId);
+  const p = studentProgress[userId];
+  if (!Array.isArray(p.visitedLessonIds)) p.visitedLessonIds = [...p.completedLessonIds];
+  p.quizScores[lessonId] = score;
+  if (score >= 60 && !p.completedLessonIds.includes(lessonId)) {
+    p.completedLessonIds.push(lessonId);
   }
-  studentProgress[userId].updatedAt = new Date().toISOString();
+  if (!p.visitedLessonIds.includes(lessonId)) {
+    p.visitedLessonIds.push(lessonId);
+  }
+  p.updatedAt = new Date().toISOString();
   savePersistedData();
 
-  res.json({ progress: studentProgress[userId] });
+  res.json({ progress: p });
+});
+
+app.post('/api/progress/track', (req: Request, res: Response) => {
+  const auth = authenticateReq(req);
+  if (!auth) return res.status(401).json({ error: 'يرجى تسجيل الدخول' });
+
+  const { lessonId, subjectId, pdfId } = req.body || {};
+  if (!lessonId && !pdfId) return res.status(400).json({ error: 'المعلومات غير مكتملة' });
+
+  const userId = auth.user.id;
+  if (!studentProgress[userId]) {
+    studentProgress[userId] = {
+      userId,
+      completedLessonIds: [],
+      visitedLessonIds: [],
+      quizScores: {},
+      downloadedPdfs: [],
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  const p = studentProgress[userId];
+  if (!Array.isArray(p.visitedLessonIds)) p.visitedLessonIds = [...p.completedLessonIds];
+  if (lessonId) {
+    p.lastLessonId = lessonId;
+    if (!p.visitedLessonIds.includes(lessonId)) {
+      p.visitedLessonIds.push(lessonId);
+    }
+  }
+  if (subjectId) p.lastSubjectId = subjectId;
+  if (pdfId && !p.downloadedPdfs.includes(pdfId)) {
+    p.downloadedPdfs.push(pdfId);
+  }
+  p.updatedAt = new Date().toISOString();
+  savePersistedData();
+
+  res.json({ progress: p });
 });
 
 // Platform Statistics
 app.get('/api/stats', (_req: Request, res: Response) => {
+  const visible = filterVisibleSemesters(semesters, null);
   let totalSubjects = 0;
   let totalLessons = 0;
   let totalVideos = 0;
   let totalPdfs = 0;
 
-  for (const sem of semesters) {
+  for (const sem of visible) {
     totalSubjects += sem.subjects.length;
     for (const sub of sem.subjects) {
       totalLessons += sub.lessons.length;
@@ -927,7 +1114,7 @@ app.get('/api/stats', (_req: Request, res: Response) => {
   }
 
   res.json({
-    totalSemesters: semesters.length,
+    totalSemesters: visible.length,
     totalSubjects,
     totalLessons,
     totalVideos,
@@ -1132,6 +1319,20 @@ with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
   }
 });
 
+// Download Comprehensive Arabic Word Guide (.docx) with proper OOXML MIME headers
+app.get(['/api/download-platform-guide', '/platform-guide.docx'], (_req: Request, res: Response) => {
+  const docxPath = path.resolve(process.cwd(), 'public', 'platform-guide.docx');
+  if (!fs.existsSync(docxPath)) {
+    return res.status(404).json({ error: 'ملف الدليل غير موجود حالياً' });
+  }
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  );
+  res.setHeader('Content-Disposition', 'attachment; filename="sharia-digital-platform-guide.docx"');
+  res.sendFile(docxPath);
+});
+
 // AI Academic Tutor & Assistants (Gemini via @google/genai)
 app.post('/api/ai/ask', async (req: Request, res: Response) => {
   try {
@@ -1208,8 +1409,10 @@ app.get('/api/search', (req: Request, res: Response) => {
   const query = (req.query.q as string || '').trim().toLowerCase();
   if (!query) return res.json({ results: [] });
 
+  const auth = authenticateReq(req);
+  const visible = filterVisibleSemesters(semesters, auth?.user);
   const results: any[] = [];
-  for (const sem of semesters) {
+  for (const sem of visible) {
     for (const sub of sem.subjects) {
       if (sub.title.toLowerCase().includes(query) || sub.description.toLowerCase().includes(query) || sub.professor.toLowerCase().includes(query)) {
         results.push({

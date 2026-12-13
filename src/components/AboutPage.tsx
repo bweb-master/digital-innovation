@@ -22,7 +22,8 @@ import {
   Trash2,
   Plus,
   X,
-  RotateCcw
+  RotateCcw,
+  Download
 } from 'lucide-react';
 
 interface AboutPageProps {
@@ -38,8 +39,8 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   onNavigateToAdmin,
   onExploreSemesters
 }) => {
-  const { isAdmin, canEditCurriculum, getAuthHeaders } = useAuth();
-  const { t, isRtl } = useLanguage();
+  const { canManagePlatformSettings, canManageResearchers, getAuthHeaders } = useAuth();
+  const { isRtl } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
   const [filterGender, setFilterGender] = useState<'all' | 'ذكر' | 'أنثى'>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -56,9 +57,45 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   const [formBio, setFormBio] = useState('');
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [downloadingGuide, setDownloadingGuide] = useState(false);
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  const handleDownloadWordGuide = async () => {
+    if (downloadingGuide) return;
+    setDownloadingGuide(true);
+    try {
+      let res = await fetch('/api/download-platform-guide');
+      if (!res.ok) {
+        res = await fetch('/platform-guide.docx');
+      }
+      if (!res.ok) {
+        throw new Error('تعذر العثور على ملف الوورد في الخادم');
+      }
+      const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (bytes.length < 100 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+        throw new Error('الملف المستلم غير صالح؛ تأكد من رفع مجلد public إلى الخادم.');
+      }
+      const blob = new Blob([buf], {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = 'دليل_منصة_الشريعة_والابتكار_الرقمي.docx';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      showToast('تم تحميل ملف الوورد الشامل بنجاح ✅');
+    } catch (err: any) {
+      showToast(err?.message || 'حدث خطأ أثناء تحميل ملف الوورد');
+    } finally {
+      setDownloadingGuide(false);
+    }
   };
 
   const researchers = platformInfo.researchers || initialResearchers || [];
@@ -233,10 +270,20 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                 تحت إشراف: {platformInfo.supervisor.name}
               </span>
 
-              {canEditCurriculum && onNavigateToAdmin && (
+              <button
+                type="button"
+                onClick={handleDownloadWordGuide}
+                disabled={downloadingGuide}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{downloadingGuide ? 'جاري تجهيز الملف...' : 'تحميل الدليل الشامل للمنصة (Word)'}</span>
+              </button>
+
+              {canManagePlatformSettings && onNavigateToAdmin && (
                 <button
                   onClick={onNavigateToAdmin}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-md transition-all mr-auto"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-md transition-all mr-auto cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                   <span>تعديل بيانات المنصة والمشرف</span>
@@ -404,25 +451,14 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                 </button>
               </div>
 
-              {/* Supervisor Actions */}
-              {canEditCurriculum && (
+              {/* Authorized Researcher Management Action */}
+              {canManageResearchers && (
                 <button
                   onClick={handleOpenAddModal}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-all shadow-sm cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>إضافة طالب باحث جديد</span>
-                </button>
-              )}
-
-              {onNavigateToAdmin && (
-                <button
-                  onClick={onNavigateToAdmin}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition-all shadow-sm cursor-pointer shrink-0"
-                  title="لوحة تحكم المشرف لتعديل البطاقات والبيانات"
-                >
-                  <Award className="w-3.5 h-3.5 text-amber-400" />
-                  <span>لوحة الإشراف الكامل</span>
                 </button>
               )}
             </div>
@@ -482,8 +518,8 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                     <span className="text-amber-600 dark:text-amber-400 font-bold">أيت ملول</span>
                   </div>
 
-                  {/* Supervisor Edit & Delete Controls */}
-                  {canEditCurriculum && (
+                  {/* Authorized Edit & Delete Controls */}
+                  {canManageResearchers && (
                     <div className="pt-2 border-t border-dashed border-slate-200 dark:border-slate-800">
                       {confirmDeleteId === researcher.id ? (
                         <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-900 space-y-1.5 animate-in fade-in">

@@ -1,5 +1,6 @@
 import React from 'react';
 import { PlatformInfo } from '../types';
+import { useAuth } from '../context/AuthContext';
 import { 
   Building2, 
   Mail, 
@@ -8,15 +9,18 @@ import {
   Users, 
   GraduationCap,
   Globe,
-  Youtube
+  Youtube,
+  ShieldCheck
 } from 'lucide-react';
 
 interface FooterProps {
   onNavigate?: (view: string) => void;
+  onOpenAuth?: () => void;
   platformInfo?: PlatformInfo;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onNavigate, platformInfo }) => {
+export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenAuth, platformInfo }) => {
+  const { user } = useAuth();
   const brandName = platformInfo?.platformName || 'منصة الشريعة والابتكار الرقمي';
   const facultyName = platformInfo?.facultyName || 'كلية الشريعة والقانون - أيت ملول';
   const universityName = platformInfo?.universityName || 'جامعة ابن زهر - أكادير';
@@ -201,10 +205,23 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, platformInfo }) => {
                 `جميع الحقوق محفوظة © ${new Date().getFullYear()} ${brandName} · ${facultyName}.`}
             </p>
           </div>
-          <div className="flex items-center gap-6 text-[11px]">
+          <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6 text-[11px]">
             <span>إعداد الطلبة الباحثين</span>
             <span>·</span>
             <span>إشراف {supervisorName}</span>
+            {!user && onOpenAuth && (
+              <>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-200/70 hover:bg-amber-100 text-slate-600 hover:text-amber-900 border border-stone-300/70 text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-3 h-3 text-amber-700" />
+                  <span>دخول</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 

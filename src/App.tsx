@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { initialSemesters, initialPlatformInfo } from './data/initialData';
 import { Semester, Subject, Lesson, PDFDocument, VideoItem, PlatformInfo, PlatformUiSettings } from './types';
 import { ThemeProvider } from './context/ThemeContext';
@@ -17,7 +17,6 @@ import { StudentDashboard } from './components/StudentDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthModal } from './components/AuthModal';
 import { SearchModal } from './components/SearchModal';
-import { AIFloatingTutor } from './components/AIFloatingTutor';
 import { DigitalLibrary } from './components/DigitalLibrary';
 import { Footer } from './components/Footer';
 import { DeploymentModal } from './components/DeploymentModal';
@@ -66,7 +65,15 @@ const NavigationSoundObserver: React.FC<{
 
 const MainApp: React.FC = () => {
   const { t, isRtl } = useLanguage();
-  const { user, canEditCurriculum, getAuthHeaders } = useAuth();
+  const {
+    user,
+    isAdmin,
+    canManagePlatformSettings,
+    hasAnyAdminPermission,
+    recordLessonVisited,
+    recordPdfOpened,
+    getAuthHeaders
+  } = useAuth();
 
   // Platform Curriculum State - Synced to Cloudflare D1 / Backend with resilient local backup
   const [semesters, setSemesters] = useState<Semester[]>(() => {
@@ -117,7 +124,6 @@ const MainApp: React.FC = () => {
   // Global Dialogs
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [isTutorOpen, setIsTutorOpen] = useState(false);
   const [isDeploymentOpen, setIsDeploymentOpen] = useState(false);
   const [isHeroImageOpen, setIsHeroImageOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -131,15 +137,7 @@ const MainApp: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  // Dynamic Statistics
-  const [stats, setStats] = useState({
-    totalSubjects: 18,
-    totalLessons: 64,
-    totalVideos: 42,
-    totalPdfs: 85
-  });
-
-  // Fetch live semesters, platform info & stats from backend / Cloudflare D1 with static JSON fallback
+  // Fetch live semesters & platform info from backend / Cloudflare D1 with static JSON fallback
   useEffect(() => {
     // 1. Live backend fetch with static json fallback for Cloudflare Pages / Offline
     fetch('/api/semesters')
@@ -184,21 +182,52 @@ const MainApp: React.FC = () => {
           })
           .catch(() => {});
       });
-
-    fetch('/api/stats')
-      .then(res => res.json())
-      .then(data => {
-        if (data.totalSubjects) {
-          setStats({
-            totalSubjects: data.totalSubjects,
-            totalLessons: data.totalLessons,
-            totalVideos: data.totalVideos,
-            totalPdfs: data.totalPdfs
-          });
-        }
-      })
-      .catch(() => {});
   }, []);
+
+  // Visible semesters: exclude pending items for visitors and non-submitters
+  const visibleSemesters = useMemo<Semester[]>(() => {
+    if (isAdmin) return semesters;
+    const currentEmail = user?.email?.toLowerCase();
+    return semesters.map(sem => ({
+      ...sem,
+      subjects: sem.subjects
+        .filter(sub => {
+          if (sub.approvalStatus !== 'pending') return true;
+          return Boolean(currentEmail && sub.submittedByEmail?.toLowerCase() === currentEmail);
+        })
+        .map(sub => ({
+          ...sub,
+          lessons: sub.lessons.filter(les => {
+            if (les.approvalStatus !== 'pending') return true;
+            return Boolean(currentEmail && les.submittedByEmail?.toLowerCase() === currentEmail);
+          })
+        }))
+    }));
+  }, [semesters, isAdmin, user?.email]);
+
+  // Live platform statistics derived directly from visible curriculum data
+  const stats = useMemo(() => {
+    let totalSubjects = 0;
+    let totalLessons = 0;
+    let totalVideos = 0;
+    let totalPdfs = 0;
+    visibleSemesters.forEach(sem => {
+      totalSubjects += sem.subjects.length;
+      sem.subjects.forEach(sub => {
+        totalLessons += sub.lessons.length;
+        sub.lessons.forEach(les => {
+          totalVideos += les.videos?.length || 0;
+          totalPdfs += les.pdfs?.length || 0;
+        });
+      });
+    });
+    return { totalSubjects, totalLessons, totalVideos, totalPdfs };
+  }, [visibleSemesters]);
+
+  const handleOpenPdf = (pdf: PDFDocument) => {
+    setSelectedPdf(pdf);
+    recordPdfOpened(pdf.id);
+  };
 
   // Update Semesters Handler (for admin / supervisor) - Saves to Cloudflare D1 / Local Server + local backup
   const handleUpdateSemesters = async (newSemesters: Semester[]): Promise<any> => {
@@ -400,7 +429,7 @@ const MainApp: React.FC = () => {
       if (selectedSubject && selectedSubject.lessons.some(l => l.id === lesson.id)) {
         parentSub = selectedSubject;
       } else {
-        for (const sem of semesters) {
+        for (const sem of visibleSemesters) {
           const found = sem.subjects.find(s => s.lessons.some(l => l.id === lesson.id));
           if (found) {
             parentSub = found;
@@ -409,12 +438,15 @@ const MainApp: React.FC = () => {
         }
       }
     }
-    const finalSub = parentSub || semesters[0]?.subjects[0];
+    const finalSub = parentSub || visibleSemesters[0]?.subjects[0];
     setSelectedSubject(finalSub);
     setLessonContextSubject(finalSub);
     setSelectedLesson(lesson);
     if (finalSub?.semesterId) {
       setSelectedSemesterId(finalSub.semesterId);
+    }
+    if (finalSub?.id) {
+      recordLessonVisited(lesson.id, finalSub.id);
     }
     setCurrentView('lesson');
     updateBrowserUrl(`/lesson/${lesson.id}`);
@@ -511,7 +543,11 @@ const MainApp: React.FC = () => {
       return;
     }
     if (pathname === '/admin-dashboard') {
-      setCurrentView('admin-dashboard');
+      if (user && hasAnyAdminPermission) {
+        setCurrentView('admin-dashboard');
+      } else {
+        setCurrentView('home');
+      }
       return;
     }
     if (pathname === '/' || pathname === '') {
@@ -522,13 +558,13 @@ const MainApp: React.FC = () => {
 
   // URL router listener on mount & back/forward navigation
   useEffect(() => {
-    resolveCurrentUrlRoute(semesters);
+    resolveCurrentUrlRoute(visibleSemesters);
     const onPopState = () => {
-      resolveCurrentUrlRoute(semesters);
+      resolveCurrentUrlRoute(visibleSemesters);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [semesters]);
+  }, [visibleSemesters, user, hasAnyAdminPermission]);
 
   // Intro Video Modal
   const handleOpenIntroVideo = () => {
@@ -555,9 +591,9 @@ const MainApp: React.FC = () => {
     }
   };
 
-  // Find latest uploaded or edited lessons dynamically across all semesters
+  // Find latest uploaded or edited lessons dynamically across all visible semesters
   const allCurriculumLessons: Array<{ lesson: Lesson; subject: Subject; semester: Semester }> = [];
-  semesters.forEach(sem => {
+  visibleSemesters.forEach(sem => {
     sem.subjects.forEach(sub => {
       sub.lessons.forEach(les => {
         allCurriculumLessons.push({ lesson: les, subject: sub, semester: sem });
@@ -598,7 +634,6 @@ const MainApp: React.FC = () => {
   const vis = platformInfo.componentsVisibility;
   const showLatestLessons = vis?.showLatestLessons !== false;
   const showResearchersBanner = vis?.showResearchersBanner !== false;
-  const showAiTutor = vis?.showAiTutor !== false;
 
   return (
     <PlatformSettingsProvider userId={user?.id} platformDefaults={platformInfo.defaultUiSettings}>
@@ -613,23 +648,24 @@ const MainApp: React.FC = () => {
         style={{ backgroundColor: 'var(--app-bg-color, #faf8f5)' }}
       >
         
-        {/* Top Bar Contract Navigation with 'حول المنصة' */}
-        <Navbar
-          onOpenSearch={() => setIsSearchOpen(true)}
-          onOpenAuth={() => setIsAuthOpen(true)}
-          onOpenTutor={() => setIsTutorOpen(true)}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenPlatformControl={() => {
-            setAdminInitialTab('platform_settings');
-            navigateToView('admin-dashboard');
-          }}
-          platformInfo={platformInfo}
-          currentView={currentView}
-          setCurrentView={view => {
-            if (view === 'admin-dashboard') setAdminInitialTab('curriculum');
-            navigateToView(view);
-          }}
-        />
+        {/* Top Bar Contract Navigation (hidden on mobile during fullscreen lesson view) */}
+        <div className={currentView === 'lesson' ? 'hidden md:block' : 'block'}>
+          <Navbar
+            onOpenSearch={() => setIsSearchOpen(true)}
+            onOpenAuth={() => setIsAuthOpen(true)}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenPlatformControl={() => {
+              setAdminInitialTab('platform_settings');
+              navigateToView('admin-dashboard');
+            }}
+            platformInfo={platformInfo}
+            currentView={currentView}
+            setCurrentView={view => {
+              if (view === 'admin-dashboard') setAdminInitialTab('curriculum');
+              navigateToView(view);
+            }}
+          />
+        </div>
 
         {/* Main View In-Page Router */}
         <main className="flex-1">
@@ -650,7 +686,6 @@ const MainApp: React.FC = () => {
                 }}
                 onOpenVideoIntro={handleOpenIntroVideo}
                 onEditIntroVideo={handleOpenIntroVideo}
-                onOpenTutor={() => setIsTutorOpen(true)}
                 onOpenDeployment={() => setIsDeploymentOpen(true)}
                 heroImage={platformInfo.heroImage}
                 onEditHeroImage={() => setIsHeroImageOpen(true)}
@@ -800,7 +835,7 @@ const MainApp: React.FC = () => {
 
             {/* Comprehensive Semesters Section (opens full page on subject click) */}
             <SemesterSection
-              semesters={semesters}
+              semesters={visibleSemesters}
               onSelectSubject={handleOpenSubject}
               activeSemesterId={selectedSemesterId}
               onSelectSemesterTab={handleSelectSemester}
@@ -811,16 +846,16 @@ const MainApp: React.FC = () => {
             {/* Mobile Specialized Single-Page View (وضع الهاتف بصفحة شاملة واحدة وقوائم منسدلة) */}
             <div className="block md:hidden">
               <MobileSinglePageView
-                semesters={semesters}
+                semesters={visibleSemesters}
                 platformInfo={platformInfo}
                 activeSemesterId={selectedSemesterId}
                 onSelectSemester={handleSelectSemester}
                 onOpenIntroVideo={handleOpenIntroVideo}
-                onOpenTutor={() => setIsTutorOpen(true)}
                 onOpenSearch={() => setIsSearchOpen(true)}
                 onOpenAuth={() => setIsAuthOpen(true)}
-                onOpenPdf={pdf => setSelectedPdf(pdf)}
+                onOpenPdf={handleOpenPdf}
                 onOpenVideo={vid => setSelectedVideo(vid)}
+                onLessonVisit={recordLessonVisited}
                 onUpdateLesson={handleUpdateLesson}
                 onUpdateSemesters={handleUpdateSemesters}
                 onEditHeroImage={() => setIsHeroImageOpen(true)}
@@ -851,7 +886,7 @@ const MainApp: React.FC = () => {
           <>
             <div className="hidden md:block">
               <SemesterSection
-                semesters={semesters}
+                semesters={visibleSemesters}
                 onSelectSubject={handleOpenSubject}
                 activeSemesterId={selectedSemesterId}
                 onSelectSemesterTab={handleSelectSemester}
@@ -860,16 +895,16 @@ const MainApp: React.FC = () => {
             </div>
             <div className="block md:hidden">
               <MobileSinglePageView
-                semesters={semesters}
+                semesters={visibleSemesters}
                 platformInfo={platformInfo}
                 activeSemesterId={selectedSemesterId}
                 onSelectSemester={handleSelectSemester}
                 onOpenIntroVideo={handleOpenIntroVideo}
-                onOpenTutor={() => setIsTutorOpen(true)}
                 onOpenSearch={() => setIsSearchOpen(true)}
                 onOpenAuth={() => setIsAuthOpen(true)}
-                onOpenPdf={pdf => setSelectedPdf(pdf)}
+                onOpenPdf={handleOpenPdf}
                 onOpenVideo={vid => setSelectedVideo(vid)}
+                onLessonVisit={recordLessonVisited}
                 onUpdateLesson={handleUpdateLesson}
                 onUpdateSemesters={handleUpdateSemesters}
                 onEditHeroImage={() => setIsHeroImageOpen(true)}
@@ -919,7 +954,7 @@ const MainApp: React.FC = () => {
               handleSelectSemester(getSubjectSemester(lessonContextSubject).id, true, true);
             }}
             onSelectLesson={les => handleOpenLesson(les, lessonContextSubject)}
-            onOpenPdf={pdf => setSelectedPdf(pdf)}
+            onOpenPdf={handleOpenPdf}
             onOpenVideo={vid => setSelectedVideo(vid)}
             onUpdateLesson={handleUpdateLesson}
             onUpdateSemesters={handleUpdateSemesters}
@@ -929,15 +964,15 @@ const MainApp: React.FC = () => {
         {/* 6. DIGITAL LIBRARY VIEW */}
         {currentView === 'library' && (
           <DigitalLibrary
-            semesters={semesters}
-            onOpenPdf={pdf => setSelectedPdf(pdf)}
+            semesters={visibleSemesters}
+            onOpenPdf={handleOpenPdf}
           />
         )}
 
         {/* 7. STUDENT DASHBOARD VIEW */}
         {currentView === 'student-dashboard' && (
           <StudentDashboard
-            semesters={semesters}
+            semesters={visibleSemesters}
             onSelectLesson={(lesson, subject) => handleOpenLesson(lesson, subject)}
             onExploreSemesters={() => {
               setCurrentView('semesters');
@@ -946,8 +981,8 @@ const MainApp: React.FC = () => {
           />
         )}
 
-        {/* 8. ADMIN & SUPERVISOR DASHBOARD VIEW */}
-        {currentView === 'admin-dashboard' && (
+        {/* 8. ADMIN & SUPERVISOR DASHBOARD VIEW (Strictly restricted to authenticated supervisor or permitted assistants) */}
+        {currentView === 'admin-dashboard' && user && hasAnyAdminPermission && (
           <AdminDashboard
             semesters={semesters}
             onUpdateSemesters={handleUpdateSemesters}
@@ -959,20 +994,11 @@ const MainApp: React.FC = () => {
         )}
       </main>
 
-      {/* Floating Scholarly Tutor (Gemini 3.8 Flash) */}
-      {showAiTutor && (
-        <AIFloatingTutor
-          isOpen={isTutorOpen}
-          onClose={() => setIsTutorOpen(false)}
-          onToggle={() => setIsTutorOpen(!isTutorOpen)}
-        />
-      )}
-
       {/* User Control Cards & Platform Settings Modal */}
       <UserSettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
-        canManagePlatform={canEditCurriculum}
+        canManagePlatform={canManagePlatformSettings}
         onOpenPlatformComponentsControl={() => {
           setAdminInitialTab('platform_settings');
           navigateToView('admin-dashboard');
@@ -1009,17 +1035,18 @@ const MainApp: React.FC = () => {
       <SearchModal
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
-        semesters={semesters}
+        semesters={visibleSemesters}
         onSelectSubject={handleOpenSubject}
         onSelectLesson={(les, sub) => handleOpenLesson(les, sub)}
-        onOpenPdf={pdf => setSelectedPdf(pdf)}
+        onOpenPdf={handleOpenPdf}
         onOpenVideo={vid => setSelectedVideo(vid)}
       />
 
-      {/* Academic Footer (desktop or standalone pages) */}
-      <div className={currentView === 'home' || currentView === 'semesters' ? 'hidden md:block' : 'block'}>
+      {/* Academic Footer (hidden on mobile during home, semesters, and fullscreen lesson views) */}
+      <div className={currentView === 'home' || currentView === 'semesters' || currentView === 'lesson' ? 'hidden md:block' : 'block'}>
         <Footer 
           onNavigate={view => navigateToView(view)}
+          onOpenAuth={() => setIsAuthOpen(true)}
           platformInfo={platformInfo}
         />
       </div>

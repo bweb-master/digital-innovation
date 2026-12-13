@@ -1,18 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { AudioItem } from '../types';
 import { resolveAudioSource } from '../utils/mediaUrl';
-import { 
-  Play, 
-  Pause, 
-  Volume2, 
-  VolumeX, 
-  RotateCcw, 
-  RotateCw, 
-  Headphones, 
-  UserCheck, 
-  Clock, 
-  Sparkles,
-  Music,
+import {
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  RotateCcw,
+  RotateCw,
+  Headphones,
+  UserCheck,
   ListMusic,
   Edit3,
   Trash2,
@@ -20,8 +17,18 @@ import {
   ShieldCheck,
   Copy,
   Check,
-  Link2
+  Link2,
+  Menu,
+  X,
+  ArrowRight
 } from 'lucide-react';
+
+export interface AudioMobileNavItem {
+  id: string;
+  label: string;
+  active?: boolean;
+  onClick: () => void;
+}
 
 interface AudioPlayerSectionProps {
   audios: AudioItem[];
@@ -30,6 +37,8 @@ interface AudioPlayerSectionProps {
   canEdit?: boolean;
   onEditAudio?: (audio: AudioItem) => void;
   onDeleteAudio?: (audioId: string) => void;
+  mobileNavigationItems?: AudioMobileNavItem[];
+  onExitMobileAudio?: () => void;
 }
 
 export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
@@ -38,7 +47,9 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
   lessonTitle,
   canEdit,
   onEditAudio,
-  onDeleteAudio
+  onDeleteAudio,
+  mobileNavigationItems,
+  onExitMobileAudio
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -50,6 +61,7 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
   const [useDriveEmbed, setUseDriveEmbed] = useState(false);
   const [audioError, setAudioError] = useState(false);
   const [copiedAudioId, setCopiedAudioId] = useState<string | null>(null);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -174,7 +186,7 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
           لم يتم إدراج تسجيل صوتي لهذا الدرس بعد
         </h4>
         <p className="text-xs text-slate-500 max-w-md mx-auto">
-          يمكن للأستاذ المشرف رفع وإدراج المحاضرات الصوتية وروابط التسجيلات الصوتية مباشرة عبر لوحة التحكم.
+          تُعرض هنا المحاضرات الصوتية المعتمدة عند إضافتها للدرس.
         </p>
       </div>
     );
@@ -182,7 +194,6 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
 
   return (
     <div className="space-y-6">
-      
       {/* Hidden Audio Engine Element */}
       {currentAudio && (
         <audio
@@ -195,19 +206,17 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
         />
       )}
 
-
-      {/* Main Elegant In-Platform Audio Player Console */}
-      <div className="relative p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-[#0c1a30] via-slate-900 to-[#0e1d35] text-white border border-amber-500/30 shadow-2xl overflow-hidden">
-        {/* Subtle Ambient Radial Lighting & Waveform */}
+      {/* Main Console: Fullscreen on Mobile (< md), Card on Desktop (md+) */}
+      <div className="fixed inset-0 z-[55] md:static md:z-auto flex flex-col justify-between p-5 pb-20 md:p-8 rounded-none md:rounded-3xl bg-gradient-to-br from-[#0c1a30] via-slate-900 to-[#0e1d35] text-white border-0 md:border md:border-amber-500/30 shadow-2xl overflow-y-auto">
+        {/* Subtle Ambient Radial Lighting */}
         <div className="absolute top-0 right-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-0 left-0 w-80 h-80 bg-sky-500/10 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="relative space-y-6">
-          
+        <div className="relative flex-1 flex flex-col justify-between md:block space-y-6 max-w-xl md:max-w-none mx-auto w-full my-auto">
           {/* Header Info */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="space-y-2 text-center md:text-right">
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold">
                   <Headphones className="w-3.5 h-3.5 text-amber-400" />
                   <span>المحاضرة الصوتية الرسمية</span>
@@ -218,17 +227,17 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                   </span>
                 )}
               </div>
-              <h3 className="text-lg sm:text-xl font-black text-white">
+              <h3 className="text-xl sm:text-xl font-black text-white leading-snug">
                 {currentAudio?.title || lessonTitle}
               </h3>
-              <p className="text-xs text-amber-300 font-semibold flex items-center gap-1.5">
+              <p className="text-xs text-amber-300 font-semibold flex items-center justify-center md:justify-start gap-1.5">
                 <UserCheck className="w-3.5 h-3.5" />
                 <span>المحاضر: {currentAudio?.speaker || defaultSpeaker || 'الأستاذ المحاضر'}</span>
               </p>
             </div>
 
-            {/* Sound Indicator / Duration */}
-            <div className="flex items-center gap-2 self-start sm:self-center">
+            {/* Duration */}
+            <div className="flex items-center justify-center md:justify-end gap-2">
               {currentAudio?.duration && (
                 <span className="px-3 py-1.5 rounded-xl bg-slate-950/60 border border-slate-800 text-xs font-mono text-amber-300">
                   {currentAudio.duration}
@@ -237,25 +246,30 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
             </div>
           </div>
 
+          {/* Mobile Center Visual Disc */}
+          <div className="md:hidden flex items-center justify-center py-4">
+            <div className={`w-32 h-32 rounded-3xl bg-amber-500/15 border-2 border-amber-500/40 flex items-center justify-center shadow-2xl ${isPlaying ? 'animate-pulse' : ''}`}>
+              <Headphones className="w-14 h-14 text-amber-400" />
+            </div>
+          </div>
+
           {/* Conditional Player Mode */}
           {audioInfo?.isGoogleDrive ? (
-            /* Official Google Drive Audio Player Frame */
             <div className="space-y-4">
               <div className="rounded-2xl overflow-hidden border border-amber-500/30 bg-slate-950 shadow-xl">
                 <iframe
                   src={audioInfo.embedUrl}
-                  className="w-full h-40 sm:h-44 border-0 bg-slate-950"
+                  className="w-full h-44 sm:h-44 border-0 bg-slate-950"
                   allow="autoplay; encrypted-media"
                   title={currentAudio?.title || lessonTitle}
                 />
               </div>
 
-              {/* Google Drive Status & Helper Note */}
-              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start sm:items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+              <div className="hidden md:flex p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200/90 flex-row items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>
-                    يعمل هذا التسجيل الصوتي مباشرة عبر Google Drive. تأكد من أن رابط الملف مضبوط على (أي شخص لديه الرابط - Anyone with the link).
+                    يعمل هذا التسجيل الصوتي مباشرة عبر Google Drive. تأكد من أن رابط الملف مضبوط على (أي شخص لديه الرابط).
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -284,7 +298,6 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
               </div>
             </div>
           ) : (
-            /* Standard HTML5 Audio Timeline & Controls */
             <div className="space-y-6">
               {/* Interactive Timeline Scrubber */}
               <div className="space-y-2">
@@ -295,7 +308,7 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                   step="0.1"
                   value={currentTime}
                   onChange={handleSeek}
-                  className="w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500 hover:accent-amber-400 transition-all"
+                  className="w-full h-2.5 md:h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500 hover:accent-amber-400 transition-all"
                 />
                 <div className="flex items-center justify-between text-xs font-mono text-slate-400">
                   <span>{formatTime(currentTime)}</span>
@@ -305,12 +318,10 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
 
               {/* Control Bar */}
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800/80">
-                
-                {/* Speed & Volume Controls */}
                 <div className="flex items-center gap-3">
                   <button
                     onClick={cyclePlaybackRate}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-amber-300 border border-slate-700 transition-colors"
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-amber-300 border border-slate-700 transition-colors cursor-pointer"
                     title="تغيير سرعة الصوت"
                   >
                     {playbackRate}x
@@ -319,7 +330,7 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       onClick={toggleMute}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-white transition-colors"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-white transition-colors cursor-pointer"
                       title={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
                     >
                       {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
@@ -331,16 +342,16 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                       step="0.05"
                       value={isMuted ? 0 : volume}
                       onChange={handleVolumeChange}
-                      className="w-16 sm:w-24 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                      className="w-20 sm:w-24 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
                     />
                   </div>
                 </div>
 
                 {/* Central Playback Controls */}
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 mx-auto md:mx-0">
                   <button
                     onClick={() => handleSkip(-10)}
-                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+                    className="p-2.5 md:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
                     title="تراجع 10 ثوانٍ"
                   >
                     <RotateCcw className="w-4 h-4" />
@@ -348,7 +359,7 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
 
                   <button
                     onClick={togglePlay}
-                    className="w-12 h-12 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-lg shadow-amber-500/30 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                    className="w-14 h-14 md:w-12 md:h-12 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-lg shadow-amber-500/30 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
                     title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
                   >
                     {isPlaying ? (
@@ -360,15 +371,15 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
 
                   <button
                     onClick={() => handleSkip(10)}
-                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+                    className="p-2.5 md:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
                     title="تقدم 10 ثوانٍ"
                   >
                     <RotateCw className="w-4 h-4" />
                   </button>
                 </div>
 
-                {/* Supervisor Controls */}
-                <div className="flex items-center gap-2">
+                {/* Desktop Edit/Delete Controls */}
+                <div className="hidden md:flex items-center gap-2">
                   {canEdit && currentAudio && onEditAudio && (
                     <button
                       type="button"
@@ -395,9 +406,9 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
             </div>
           )}
 
-          {/* Direct Copyable Audio Link Field */}
+          {/* Direct Copyable Audio Link Field (Desktop Only - moved into corner menu on mobile) */}
           {currentAudio && (
-            <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
+            <div className="hidden md:flex p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 items-center gap-2 text-xs">
               <div className="flex items-center gap-1.5 text-amber-300 font-bold shrink-0">
                 <Link2 className="w-3.5 h-3.5" />
                 <span>رابط الصوت:</span>
@@ -433,9 +444,9 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
         </div>
       </div>
 
-      {/* Playlist / Additional Audio Recordings for this Lesson */}
+      {/* Desktop Playlist */}
       {audios.length > 1 && (
-        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+        <div className="hidden md:block p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
             <ListMusic className="w-4 h-4 text-amber-500" />
             <span>تسجيلات ومحاضرات أخرى مرتبطة بالدرس ({audios.length})</span>
@@ -512,6 +523,130 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
         </div>
       )}
 
+      {/* Mobile Consolidated Corner Navigation & Controls Button */}
+      <div className="md:hidden fixed bottom-4 left-4 z-[70] flex flex-col items-start gap-2">
+        {showMobileMenu && (
+          <div className="w-72 max-h-[75vh] overflow-y-auto p-3.5 rounded-2xl bg-slate-900/95 border border-amber-500/40 text-white shadow-2xl backdrop-blur-md space-y-3 animate-in fade-in slide-in-from-bottom-2">
+            <div className="space-y-0.5 pb-2 border-b border-slate-800">
+              <p className="text-xs font-black text-amber-300 line-clamp-1">{currentAudio?.title || lessonTitle}</p>
+              <p className="text-[10px] text-slate-400">
+                {currentAudio?.speaker || defaultSpeaker || 'محاضرة صوتية'}
+              </p>
+            </div>
+
+            {audios.length > 1 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-400">قائمة التسجيلات ({audios.length})</p>
+                {audios.map((aud, idx) => (
+                  <button
+                    key={aud.id}
+                    type="button"
+                    onClick={() => {
+                      setCurrentIndex(idx);
+                      setShowMobileMenu(false);
+                    }}
+                    className={`w-full text-right px-2.5 py-2 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
+                      idx === currentIndex ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    <span className="truncate">{idx + 1}. {aud.title}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {mobileNavigationItems && mobileNavigationItems.length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-slate-800">
+                <p className="text-[11px] font-bold text-slate-400">أقسام الدرس والتنقل</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {mobileNavigationItems.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setShowMobileMenu(false);
+                        item.onClick();
+                      }}
+                      className={`px-2.5 py-2 rounded-xl text-[11px] font-bold cursor-pointer ${
+                        item.active
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {currentAudio && (
+              <button
+                type="button"
+                onClick={() => handleCopyAudioUrl(currentAudio.id, currentAudio.audioUrl)}
+                className="w-full py-2 px-3 rounded-xl bg-slate-800 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {copiedAudioId === currentAudio.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-400" />}
+                <span>{copiedAudioId === currentAudio.id ? 'تم نسخ رابط الصوت' : 'نسخ رابط الصوت'}</span>
+              </button>
+            )}
+
+            {canEdit && currentAudio && (onEditAudio || onDeleteAudio) && (
+              <div className="flex items-center gap-2">
+                {onEditAudio && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      onEditAudio(currentAudio);
+                    }}
+                    className="flex-1 py-2 px-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>تعديل</span>
+                  </button>
+                )}
+                {onDeleteAudio && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      onDeleteAudio(currentAudio.id);
+                    }}
+                    className="py-2 px-3 rounded-xl bg-rose-600/20 text-rose-300 border border-rose-500/40 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {onExitMobileAudio && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileMenu(false);
+                  onExitMobileAudio();
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-amber-500 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>العودة إلى محتوى الدرس</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setShowMobileMenu(prev => !prev)}
+          className="w-12 h-12 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-2xl shadow-amber-500/40 flex items-center justify-center cursor-pointer transition-transform active:scale-95 border border-amber-300"
+          aria-label="قائمة المحاضرة الصوتية"
+        >
+          {showMobileMenu ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
+      </div>
     </div>
   );
 };
+

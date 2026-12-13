@@ -1,4 +1,6 @@
 export type UserRole = 'مشرف' | 'مساعد' | 'طالب' | 'عادي';
+export type AssistantPublishMode = 'direct' | 'requires_approval';
+export type ContentApprovalStatus = 'approved' | 'pending';
 
 export interface User {
   id: string;
@@ -11,8 +13,17 @@ export interface User {
   createdAt: string;
   studentId?: string;
   assignedRoles?: string[];
+  publishMode?: AssistantPublishMode;
   phone?: string;
   bio?: string;
+}
+
+export interface GuestProfile {
+  firstName: string;
+  lastName: string;
+  gender: 'ذكر' | 'أنثى';
+  trackNote?: string;
+  updatedAt: string;
 }
 
 export interface QuizQuestion {
@@ -79,6 +90,11 @@ export interface Lesson {
   order: number;
   updatedAt?: string;
   createdAt?: string;
+  approvalStatus?: ContentApprovalStatus;
+  submittedByUserId?: string;
+  submittedByEmail?: string;
+  submittedByName?: string;
+  submittedAt?: string;
 }
 
 export interface Subject {
@@ -94,6 +110,11 @@ export interface Subject {
   image?: string;
   credits?: number;
   lessons: Lesson[];
+  approvalStatus?: ContentApprovalStatus;
+  submittedByUserId?: string;
+  submittedByEmail?: string;
+  submittedByName?: string;
+  submittedAt?: string;
 }
 
 export interface Semester {
@@ -108,6 +129,7 @@ export interface Semester {
 export interface StudentProgress {
   userId: string;
   completedLessonIds: string[];
+  visitedLessonIds?: string[];
   lastLessonId?: string;
   lastSubjectId?: string;
   quizScores: Record<string, number>; // lessonId -> percentage

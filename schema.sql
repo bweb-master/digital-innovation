@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'طالب',
   assigned_roles TEXT NOT NULL DEFAULT '[]',
+  publish_mode TEXT NOT NULL DEFAULT 'direct',
   student_id TEXT,
   phone TEXT,
   bio TEXT,
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS student_progress (
   user_id TEXT PRIMARY KEY,
   completed_lesson_ids TEXT NOT NULL DEFAULT '[]',
+  visited_lesson_ids TEXT NOT NULL DEFAULT '[]',
   last_lesson_id TEXT,
   last_subject_id TEXT,
   quiz_scores TEXT NOT NULL DEFAULT '{}',

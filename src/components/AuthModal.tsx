@@ -244,10 +244,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </form>
 
             {/* Footer */}
-            <div className="text-center pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
-              {mode === 'login' ? (
-                <p>يتم الدخول فقط عبر البريد الإلكتروني وكلمة المرور المعتمدة من المشرف العام.</p>
-              ) : (
+            {mode !== 'login' && (
+              <div className="text-center pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
                 <p>
                   العودة إلى{' '}
                   <button
@@ -258,8 +256,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     تسجيل الدخول
                   </button>
                 </p>
-              )}
-            </div>
+              </div>
+            )}
           </>
         )}
 

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { User, UserRole, StudentProgress } from '../types';
+import { User, UserRole, StudentProgress, GuestProfile } from '../types';
 import { isRootSupervisorEmail } from '../utils/passwordCrypto';
 
 export interface AuthActionResult {
@@ -15,10 +15,24 @@ interface AuthContextType {
   isAdmin: boolean;
   isAssistant: boolean;
   isStudent: boolean;
+  isAuthorizedRoot: boolean;
+  hasPermission: (permId: string) => boolean;
+  hasAnyAdminPermission: boolean;
   canEditCurriculum: boolean;
+  canAddSubjectOrActivity: boolean;
+  canManageMedia: boolean;
+  canManagePdfs: boolean;
+  canManageQuizzes: boolean;
+  canManageResearchers: boolean;
+  canViewAnalytics: boolean;
+  canManagePlatformSettings: boolean;
+  requiresSupervisorApproval: boolean;
   canManageUsers: boolean;
   isProjectEnvironment: boolean;
   progress: StudentProgress | null;
+  guestProfile: GuestProfile;
+  updateGuestProfile: (data: Partial<GuestProfile>) => void;
+  clearGuestProgress: () => void;
   login: (email: string, password?: string) => Promise<AuthActionResult>;
   bootstrapAdmin: (email: string, password: string, confirmPassword: string) => Promise<AuthActionResult>;
   checkAdminNeedsSetup: (email: string) => Promise<boolean>;
@@ -27,12 +41,82 @@ interface AuthContextType {
   resetPassword: (email: string) => Promise<AuthActionResult>;
   toggleLessonCompleted: (lessonId: string, subjectId?: string) => Promise<void>;
   submitQuizScore: (lessonId: string, score: number) => Promise<void>;
+  recordLessonVisited: (lessonId: string, subjectId?: string) => Promise<void>;
+  recordPdfOpened: (pdfId: string) => Promise<void>;
   switchUserRoleDemo: (role: UserRole) => void;
   refreshProgress: () => Promise<void>;
   updateUserProfile: (data: Partial<User>) => Promise<AuthActionResult>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+const GUEST_PROGRESS_STORAGE_KEY = 'sdi_guest_progress_v1';
+const GUEST_PROFILE_STORAGE_KEY = 'sdi_guest_profile_v1';
+
+const createDefaultGuestProgress = (): StudentProgress => ({
+  userId: 'guest-local',
+  completedLessonIds: [],
+  visitedLessonIds: [],
+  quizScores: {},
+  downloadedPdfs: [],
+  updatedAt: new Date().toISOString()
+});
+
+const createDefaultGuestProfile = (): GuestProfile => ({
+  firstName: 'زائر',
+  lastName: 'باحث',
+  gender: 'ذكر',
+  trackNote: 'دراسة ذاتية حرة — محفوظة محلياً على جهازك',
+  updatedAt: new Date().toISOString()
+});
+
+function loadGuestProgress(): StudentProgress {
+  if (typeof window === 'undefined') return createDefaultGuestProgress();
+  try {
+    const raw = localStorage.getItem(GUEST_PROGRESS_STORAGE_KEY);
+    if (!raw) return createDefaultGuestProgress();
+    const parsed = JSON.parse(raw);
+    const completed = Array.isArray(parsed.completedLessonIds) ? parsed.completedLessonIds : [];
+    const visited = Array.isArray(parsed.visitedLessonIds) ? parsed.visitedLessonIds : [...completed];
+    return {
+      userId: 'guest-local',
+      completedLessonIds: completed,
+      visitedLessonIds: visited,
+      lastLessonId: typeof parsed.lastLessonId === 'string' ? parsed.lastLessonId : undefined,
+      lastSubjectId: typeof parsed.lastSubjectId === 'string' ? parsed.lastSubjectId : undefined,
+      quizScores: parsed.quizScores && typeof parsed.quizScores === 'object' ? parsed.quizScores : {},
+      downloadedPdfs: Array.isArray(parsed.downloadedPdfs) ? parsed.downloadedPdfs : [],
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
+    };
+  } catch {
+    return createDefaultGuestProgress();
+  }
+}
+
+function saveGuestProgress(prog: StudentProgress) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(GUEST_PROGRESS_STORAGE_KEY, JSON.stringify(prog));
+  } catch {}
+}
+
+function loadGuestProfile(): GuestProfile {
+  if (typeof window === 'undefined') return createDefaultGuestProfile();
+  try {
+    const raw = localStorage.getItem(GUEST_PROFILE_STORAGE_KEY);
+    if (!raw) return createDefaultGuestProfile();
+    const parsed = JSON.parse(raw);
+    return {
+      firstName: typeof parsed.firstName === 'string' && parsed.firstName.trim() ? parsed.firstName : 'زائر',
+      lastName: typeof parsed.lastName === 'string' ? parsed.lastName : 'باحث',
+      gender: parsed.gender === 'أنثى' ? 'أنثى' : 'ذكر',
+      trackNote: typeof parsed.trackNote === 'string' ? parsed.trackNote : 'دراسة ذاتية حرة — محفوظة محلياً على جهازك',
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
+    };
+  } catch {
+    return createDefaultGuestProfile();
+  }
+}
 
 export const isSupervisorEmail = (email?: string): boolean => {
   return isRootSupervisorEmail(email);
@@ -56,7 +140,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Security: Keep authenticated user & Bearer token strictly in memory (never in localStorage)
   const [user, setUser] = useState<User | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
-  const [progress, setProgress] = useState<StudentProgress | null>(null);
+  const [userProgress, setUserProgress] = useState<StudentProgress | null>(null);
+  const [guestProgress, setGuestProgress] = useState<StudentProgress>(() => loadGuestProgress());
+  const [guestProfile, setGuestProfile] = useState<GuestProfile>(() => loadGuestProfile());
 
   const getAuthHeaders = useCallback((): Record<string, string> => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -76,9 +162,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isAdmin = Boolean(user && (user.role === 'مشرف' || isSupervisorEmail(user.email)));
   const isAssistant = Boolean(user && user.role === 'مساعد');
   const isStudent = Boolean(user && (user.role === 'طالب' || user.role === 'عادي'));
+  const isAuthorizedRoot = Boolean(
+    user?.email && (
+      user.email.toLowerCase().trim() === 'bwebtice@gmail.com' ||
+      user.email.toLowerCase().trim() === 'classevirtuelle6@gmail.com'
+    )
+  );
 
-  const canEditCurriculum = Boolean(user && (isAdmin || isAssistant));
-  const canManageUsers = Boolean(user && isAdmin);
+  // Strict RBAC permission evaluation: unauthenticated users always get false,
+  // supervisors get full access, and assistants get ONLY the exact permissions granted by supervisor
+  const hasPermission = useCallback((permId: string): boolean => {
+    if (!user) return false;
+    if (isAdmin) return true;
+    if (!isAssistant) return false;
+    const roles = Array.isArray(user.assignedRoles) ? user.assignedRoles : [];
+    return roles.includes(permId);
+  }, [user, isAdmin, isAssistant]);
+
+  const hasAnyAdminPermission = Boolean(
+    user && (isAdmin || (isAssistant && Array.isArray(user.assignedRoles) && user.assignedRoles.length > 0))
+  );
+
+  const canEditCurriculum = hasPermission('edit_curriculum');
+  const canAddSubjectOrActivity = hasPermission('add_subject_or_activity') || hasPermission('edit_curriculum');
+  const canManageMedia = hasPermission('manage_media') || hasPermission('edit_curriculum');
+  const canManagePdfs = hasPermission('manage_pdfs') || hasPermission('edit_curriculum');
+  const canManageQuizzes = hasPermission('manage_quizzes') || hasPermission('edit_curriculum');
+  const canManageResearchers = hasPermission('manage_researchers');
+  const canViewAnalytics = hasPermission('view_analytics');
+  const canManagePlatformSettings = hasPermission('manage_platform_settings');
+  const requiresSupervisorApproval = Boolean(!isAdmin && isAssistant && user?.publishMode === 'requires_approval');
+  const canManageUsers = Boolean(user && isAdmin && isAuthorizedRoot);
+
+  const progress = user ? userProgress : guestProgress;
 
   const fetchProgress = useCallback(async (userId: string, token: string | null) => {
     if (!token) return;
@@ -88,12 +204,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       if (res.ok) {
         const data = await res.json();
-        setProgress(data.progress);
+        setUserProgress(data.progress);
       }
     } catch {
-      setProgress(prev => prev || {
+      setUserProgress(prev => prev || {
         userId,
         completedLessonIds: [],
+        visitedLessonIds: [],
         quizScores: {},
         downloadedPdfs: [],
         updatedAt: new Date().toISOString()
@@ -105,9 +222,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (user && authToken) {
       fetchProgress(user.id, authToken);
     } else {
-      setProgress(null);
+      setUserProgress(null);
     }
   }, [user, authToken, fetchProgress]);
+
+  const updateGuestProfile = (data: Partial<GuestProfile>) => {
+    setGuestProfile(prev => {
+      const next: GuestProfile = {
+        ...prev,
+        ...data,
+        updatedAt: new Date().toISOString()
+      };
+      try {
+        localStorage.setItem(GUEST_PROFILE_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const clearGuestProgress = () => {
+    const resetProg = createDefaultGuestProgress();
+    setGuestProgress(resetProg);
+    saveGuestProgress(resetProg);
+  };
 
   const checkAdminNeedsSetup = async (email: string): Promise<boolean> => {
     try {
@@ -217,7 +354,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     setUser(null);
     setAuthToken(null);
-    setProgress(null);
+    setUserProgress(null);
   };
 
   const resetPassword = async (email: string): Promise<AuthActionResult> => {
@@ -238,7 +375,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const toggleLessonCompleted = async (lessonId: string, subjectId?: string) => {
-    if (!user) return;
+    if (!user) {
+      setGuestProgress(prev => {
+        const exists = prev.completedLessonIds.includes(lessonId);
+        const updatedList = exists
+          ? prev.completedLessonIds.filter(id => id !== lessonId)
+          : [...prev.completedLessonIds, lessonId];
+        const curVisited = Array.isArray(prev.visitedLessonIds) ? prev.visitedLessonIds : [];
+        const updatedVisited = curVisited.includes(lessonId) ? curVisited : [...curVisited, lessonId];
+        const next: StudentProgress = {
+          ...prev,
+          completedLessonIds: updatedList,
+          visitedLessonIds: updatedVisited,
+          lastLessonId: lessonId,
+          lastSubjectId: subjectId || prev.lastSubjectId,
+          updatedAt: new Date().toISOString()
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
     try {
       const res = await fetch('/api/progress/toggle-lesson', {
         method: 'POST',
@@ -247,15 +405,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       if (res.ok) {
         const data = await res.json();
-        setProgress(data.progress);
+        setUserProgress(data.progress);
         return;
       }
     } catch {}
 
-    setProgress(prev => {
+    setUserProgress(prev => {
       const current = prev || {
         userId: user.id,
         completedLessonIds: [],
+        visitedLessonIds: [],
         quizScores: {},
         downloadedPdfs: [],
         updatedAt: new Date().toISOString()
@@ -264,9 +423,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const updatedList = exists
         ? current.completedLessonIds.filter(id => id !== lessonId)
         : [...current.completedLessonIds, lessonId];
+      const curVisited = Array.isArray(current.visitedLessonIds) ? current.visitedLessonIds : [];
+      const updatedVisited = curVisited.includes(lessonId) ? curVisited : [...curVisited, lessonId];
       return {
         ...current,
         completedLessonIds: updatedList,
+        visitedLessonIds: updatedVisited,
         lastLessonId: lessonId,
         lastSubjectId: subjectId || current.lastSubjectId,
         updatedAt: new Date().toISOString()
@@ -275,7 +437,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const submitQuizScore = async (lessonId: string, score: number) => {
-    if (!user) return;
+    if (!user) {
+      setGuestProgress(prev => {
+        const newScores = { ...prev.quizScores, [lessonId]: score };
+        const completed = score >= 60 && !prev.completedLessonIds.includes(lessonId)
+          ? [...prev.completedLessonIds, lessonId]
+          : prev.completedLessonIds;
+        const curVisited = Array.isArray(prev.visitedLessonIds) ? prev.visitedLessonIds : [];
+        const updatedVisited = curVisited.includes(lessonId) ? curVisited : [...curVisited, lessonId];
+        const next: StudentProgress = {
+          ...prev,
+          quizScores: newScores,
+          completedLessonIds: completed,
+          visitedLessonIds: updatedVisited,
+          lastLessonId: lessonId,
+          updatedAt: new Date().toISOString()
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
     try {
       const res = await fetch('/api/progress/quiz-result', {
         method: 'POST',
@@ -284,15 +467,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       if (res.ok) {
         const data = await res.json();
-        setProgress(data.progress);
+        setUserProgress(data.progress);
         return;
       }
     } catch {}
 
-    setProgress(prev => {
+    setUserProgress(prev => {
       const current = prev || {
         userId: user.id,
         completedLessonIds: [],
+        visitedLessonIds: [],
         quizScores: {},
         downloadedPdfs: [],
         updatedAt: new Date().toISOString()
@@ -301,13 +485,116 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const completed = score >= 60 && !current.completedLessonIds.includes(lessonId)
         ? [...current.completedLessonIds, lessonId]
         : current.completedLessonIds;
+      const curVisited = Array.isArray(current.visitedLessonIds) ? current.visitedLessonIds : [];
+      const updatedVisited = curVisited.includes(lessonId) ? curVisited : [...curVisited, lessonId];
       return {
         ...current,
         quizScores: newScores,
         completedLessonIds: completed,
+        visitedLessonIds: updatedVisited,
         updatedAt: new Date().toISOString()
       };
     });
+  };
+
+  const recordLessonVisited = async (lessonId: string, subjectId?: string) => {
+    if (!lessonId) return;
+    if (!user) {
+      setGuestProgress(prev => {
+        const curVisited = Array.isArray(prev.visitedLessonIds) ? prev.visitedLessonIds : [];
+        const alreadyVisited = curVisited.includes(lessonId);
+        if (alreadyVisited && prev.lastLessonId === lessonId && (!subjectId || prev.lastSubjectId === subjectId)) {
+          return prev;
+        }
+        const next: StudentProgress = {
+          ...prev,
+          visitedLessonIds: alreadyVisited ? curVisited : [...curVisited, lessonId],
+          lastLessonId: lessonId,
+          lastSubjectId: subjectId || prev.lastSubjectId,
+          updatedAt: new Date().toISOString()
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
+    setUserProgress(prev => {
+      const current = prev || {
+        userId: user.id,
+        completedLessonIds: [],
+        visitedLessonIds: [],
+        quizScores: {},
+        downloadedPdfs: [],
+        updatedAt: new Date().toISOString()
+      };
+      const curVisited = Array.isArray(current.visitedLessonIds) ? current.visitedLessonIds : [];
+      const updatedVisited = curVisited.includes(lessonId) ? curVisited : [...curVisited, lessonId];
+      return {
+        ...current,
+        visitedLessonIds: updatedVisited,
+        lastLessonId: lessonId,
+        lastSubjectId: subjectId || current.lastSubjectId,
+        updatedAt: new Date().toISOString()
+      };
+    });
+
+    try {
+      const res = await fetch('/api/progress/track', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ lessonId, subjectId })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.progress) setUserProgress(data.progress);
+      }
+    } catch {}
+  };
+
+  const recordPdfOpened = async (pdfId: string) => {
+    if (!pdfId) return;
+    if (!user) {
+      setGuestProgress(prev => {
+        if (prev.downloadedPdfs.includes(pdfId)) return prev;
+        const next: StudentProgress = {
+          ...prev,
+          downloadedPdfs: [...prev.downloadedPdfs, pdfId],
+          updatedAt: new Date().toISOString()
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
+    setUserProgress(prev => {
+      const current = prev || {
+        userId: user.id,
+        completedLessonIds: [],
+        quizScores: {},
+        downloadedPdfs: [],
+        updatedAt: new Date().toISOString()
+      };
+      if (current.downloadedPdfs.includes(pdfId)) return current;
+      return {
+        ...current,
+        downloadedPdfs: [...current.downloadedPdfs, pdfId],
+        updatedAt: new Date().toISOString()
+      };
+    });
+
+    try {
+      const res = await fetch('/api/progress/track', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ pdfId })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.progress) setUserProgress(data.progress);
+      }
+    } catch {}
   };
 
   const switchUserRoleDemo = (_role: UserRole) => {
@@ -351,10 +638,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAdmin,
         isAssistant,
         isStudent,
+        isAuthorizedRoot,
+        hasPermission,
+        hasAnyAdminPermission,
         canEditCurriculum,
+        canAddSubjectOrActivity,
+        canManageMedia,
+        canManagePdfs,
+        canManageQuizzes,
+        canManageResearchers,
+        canViewAnalytics,
+        canManagePlatformSettings,
+        requiresSupervisorApproval,
         canManageUsers,
         isProjectEnvironment,
         progress,
+        guestProfile,
+        updateGuestProfile,
+        clearGuestProgress,
         login,
         bootstrapAdmin,
         checkAdminNeedsSetup,
@@ -363,6 +664,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resetPassword,
         toggleLessonCompleted,
         submitQuizScore,
+        recordLessonVisited,
+        recordPdfOpened,
         switchUserRoleDemo,
         refreshProgress,
         updateUserProfile

@@ -51,11 +51,11 @@ interface MobileSinglePageViewProps {
   activeSemesterId: string;
   onSelectSemester: (id: string) => void;
   onOpenIntroVideo: () => void;
-  onOpenTutor: () => void;
   onOpenSearch: () => void;
   onOpenAuth: () => void;
   onOpenPdf: (pdf: PDFDocument) => void;
   onOpenVideo: (video: VideoItem) => void;
+  onLessonVisit?: (lessonId: string, subjectId: string) => void;
   onUpdateLesson?: (updatedLesson: Lesson, previousLessonId?: string) => Promise<void>;
   onUpdateSemesters?: (newSemesters: Semester[]) => Promise<void>;
   onEditHeroImage?: () => void;
@@ -76,11 +76,11 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
   activeSemesterId,
   onSelectSemester,
   onOpenIntroVideo,
-  onOpenTutor,
   onOpenSearch,
   onOpenAuth,
   onOpenPdf,
   onOpenVideo,
+  onLessonVisit,
   onUpdateLesson,
   onUpdateSemesters,
   onEditHeroImage,
@@ -89,13 +89,22 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
   stats,
   onNavigate
 }) => {
-  const { user, progress, toggleLessonCompleted, submitQuizScore, canEditCurriculum, isAdmin, logout } = useAuth();
+  const {
+    user,
+    progress,
+    toggleLessonCompleted,
+    submitQuizScore,
+    canEditCurriculum,
+    canManagePlatformSettings,
+    hasAnyAdminPermission,
+    isAdmin,
+    logout
+  } = useAuth();
   const { t, isRtl } = useLanguage();
   const isAuthorizedRoot = Boolean(
     user?.email && ['bwebtice@gmail.com', 'classevirtuelle6@gmail.com'].includes(user.email.toLowerCase())
   );
   const vis = platformInfo.componentsVisibility;
-  const showAiTutor = vis?.showAiTutor !== false;
   const showHeroStats = vis?.showHeroStats !== false;
   const showResearchersBanner = vis?.showResearchersBanner !== false;
   const showSearchBar = vis?.showSearchBar !== false;
@@ -293,7 +302,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
           </button>
         </div>
 
-        {user && onOpenSettings && (
+        {user && canManagePlatformSettings && onOpenSettings && (
           <button
             type="button"
             onClick={onOpenSettings}
@@ -322,7 +331,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
             <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/30 to-transparent pointer-events-none" />
             
             {/* Supervisor Image Edit Button */}
-            {canEditCurriculum && onEditHeroImage && (
+            {(canManagePlatformSettings || canEditCurriculum) && onEditHeroImage && (
               <button
                 type="button"
                 onClick={onEditHeroImage}
@@ -358,16 +367,6 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
                 <Play className="w-3.5 h-3.5 fill-slate-950" />
                 <span>الفيديو التعريفي الرسمي</span>
               </button>
-
-              {showAiTutor && (
-                <button
-                  onClick={onOpenTutor}
-                  className="py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-500/30 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all shrink-0 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                  <span>المساعد الذكي</span>
-                </button>
-              )}
             </div>
 
             {/* Clean, quiet summary line */}
@@ -449,6 +448,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
           toggleLessonCompleted={toggleLessonCompleted}
           onOpenPdf={onOpenPdf}
           onOpenVideo={onOpenVideo}
+          onLessonVisit={onLessonVisit}
           onNotify={onNotify}
           handleShareSubject={handleShareSubject}
           handleShareLesson={handleShareLesson}
@@ -535,79 +535,82 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
           </div>
         )}
 
-      </div>
-
-      {/* 7. STICKY MOBILE BOTTOM BAR (ألوان فاتحة مريحة مع خلفية إسلامية خفيفة) */}
-      <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200/90 px-3 py-2 flex items-center justify-around shadow-lg overflow-hidden">
-        {/* Subtle Islamic pattern */}
-        <div className="absolute inset-0 bg-islamic-pattern opacity-[0.04] pointer-events-none" />
-
-        <button
-          onClick={() => {
-            setActiveSection('all');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className="flex flex-col items-center gap-0.5 text-amber-700 active:scale-95 transition-transform cursor-pointer"
-        >
-          <Compass className="w-4 h-4" />
-          <span className="text-[10px] font-bold">الرئيسية</span>
-        </button>
-
-        <button
-          onClick={() => {
-            const el = document.getElementById('mobile-library-section');
-            if (el) el.scrollIntoView({ behavior: 'smooth' });
-          }}
-          className="flex flex-col items-center gap-0.5 text-slate-600 hover:text-amber-700 active:scale-95 transition-transform cursor-pointer"
-        >
-          <BookOpen className="w-4 h-4" />
-          <span className="text-[10px] font-bold">المكتبة</span>
-        </button>
-
-        {showSearchBar && (
-          <button
-            onClick={onOpenSearch}
-            className="flex flex-col items-center gap-0.5 text-slate-600 hover:text-amber-700 active:scale-95 transition-transform cursor-pointer"
-          >
-            <Search className="w-4 h-4" />
-            <span className="text-[10px] font-bold">بحث</span>
-          </button>
+        {/* Small discreet Login Button at the very bottom for unauthenticated visitors */}
+        {!user && (
+          <div className="pt-2 pb-1 flex justify-center">
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-stone-300/80 bg-white/80 hover:bg-white text-[11px] font-semibold text-slate-600 hover:text-amber-800 shadow-2xs transition-colors cursor-pointer"
+            >
+              <UserCheck className="w-3 h-3 text-amber-600" />
+              <span>دخول</span>
+            </button>
+          </div>
         )}
 
-        {showAiTutor && (
-          <button
-            onClick={onOpenTutor}
-            className="flex flex-col items-center gap-0.5 text-slate-600 hover:text-amber-700 active:scale-95 transition-transform cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4 text-amber-600" />
-            <span className="text-[10px] font-bold">المساعد</span>
-          </button>
-        )}
-
-        {/* User Account / Supervisor Button */}
-        <button
-          onClick={() => {
-            if (user) {
-              if (canEditCurriculum) {
-                setShowSupervisorMenu(true);
-              } else {
-                onNavigate('student-dashboard');
-              }
-            } else {
-              onOpenAuth();
-            }
-          }}
-          className="flex flex-col items-center gap-0.5 text-slate-600 hover:text-amber-700 active:scale-95 transition-transform cursor-pointer"
-        >
-          <UserCheck className="w-4 h-4 text-amber-600" />
-          <span className="text-[10px] font-bold truncate max-w-[55px]">
-            {user ? (canEditCurriculum ? user.role : (user.firstName || 'حسابي')) : 'دخول'}
-          </span>
-        </button>
       </div>
 
-      {/* SUPERVISOR MOBILE ACTION SHEET MODAL (حل جذري يمنع خروج أي زر عن الشاشة في وضع الهاتف) */}
-      {showSupervisorMenu && (
+      {/* 7. STICKY MOBILE BOTTOM BAR (مخفي في وضع الدرس الكامل لتوفير قراءة صافية) */}
+      {!focusedLessonId && (
+        <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200/90 px-3 py-2 flex items-center justify-around shadow-lg overflow-hidden">
+          <div className="absolute inset-0 bg-islamic-pattern opacity-[0.04] pointer-events-none" />
+
+          <button
+            onClick={() => {
+              setActiveSection('all');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex flex-col items-center gap-0.5 text-amber-700 active:scale-95 transition-transform cursor-pointer"
+          >
+            <Compass className="w-4 h-4" />
+            <span className="text-[10px] font-bold">الرئيسية</span>
+          </button>
+
+          <button
+            onClick={() => {
+              const el = document.getElementById('mobile-library-section');
+              if (el) el.scrollIntoView({ behavior: 'smooth' });
+            }}
+            className="flex flex-col items-center gap-0.5 text-slate-600 hover:text-amber-700 active:scale-95 transition-transform cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span className="text-[10px] font-bold">المكتبة</span>
+          </button>
+
+          {showSearchBar && (
+            <button
+              onClick={onOpenSearch}
+              className="flex flex-col items-center gap-0.5 text-slate-600 hover:text-amber-700 active:scale-95 transition-transform cursor-pointer"
+            >
+              <Search className="w-4 h-4" />
+              <span className="text-[10px] font-bold">بحث</span>
+            </button>
+          )}
+
+          {/* Student Dashboard (always available locally for visitors & students) OR Admin Sheet */}
+          {user && hasAnyAdminPermission ? (
+            <button
+              onClick={() => setShowSupervisorMenu(true)}
+              className="flex flex-col items-center gap-0.5 text-slate-600 hover:text-amber-700 active:scale-95 transition-transform cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4 text-amber-600" />
+              <span className="text-[10px] font-bold truncate max-w-[60px]">الإدارة</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => onNavigate('student-dashboard')}
+              className="flex flex-col items-center gap-0.5 text-slate-600 hover:text-amber-700 active:scale-95 transition-transform cursor-pointer"
+            >
+              <GraduationCap className="w-4 h-4 text-amber-600" />
+              <span className="text-[10px] font-bold truncate max-w-[70px]">لوحة الطالب</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* SUPERVISOR & PERMITTED ASSISTANT MOBILE ACTION SHEET MODAL */}
+      {user && hasAnyAdminPermission && showSupervisorMenu && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="w-full max-w-sm max-h-[88vh] overflow-y-auto bg-white rounded-3xl border border-stone-200 shadow-2xl p-4 sm:p-5 space-y-3.5 animate-in slide-in-from-bottom-5 duration-200">
             
@@ -618,7 +621,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-xs font-bold text-slate-900 truncate">
-                    {isAdmin ? 'إدارة المشرف العام' : 'إدارة المساعد الأكاديمي'}
+                    {isAdmin ? 'إدارة المشرف العام' : 'لوحة الصلاحيات الممنوحة'}
                   </h3>
                   <p className="text-[10px] text-slate-500 truncate">{user?.email}</p>
                 </div>
@@ -642,12 +645,23 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
               >
                 <div className="flex items-center gap-2 min-w-0 pr-1">
                   <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span className="truncate">فتح لوحة تحكم المشرف الكاملة</span>
+                  <span className="truncate">{isAdmin ? 'فتح لوحة تحكم المشرف الكاملة' : 'فتح المهام الإدارية المصرح بها'}</span>
                 </div>
                 <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               </button>
 
-              {onOpenSettings && (
+              <button
+                onClick={() => {
+                  setShowSupervisorMenu(false);
+                  onNavigate('student-dashboard');
+                }}
+                className="w-full p-2.5 rounded-xl bg-stone-50 hover:bg-stone-100 border border-stone-200 text-slate-800 font-bold text-xs flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <GraduationCap className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="truncate">لوحة تحكم الطالب وتقدمي</span>
+              </button>
+
+              {canManagePlatformSettings && onOpenSettings && (
                 <button
                   onClick={() => {
                     setShowSupervisorMenu(false);
@@ -660,7 +674,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
                 </button>
               )}
 
-              {onEditHeroImage && (
+              {(canManagePlatformSettings || canEditCurriculum) && onEditHeroImage && (
                 <button
                   onClick={() => {
                     setShowSupervisorMenu(false);
