@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Semester, Lesson, Subject, PDFDocument } from '../types';
+import { Semester, Lesson, Subject, PDFDocument, PlatformInfo } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -30,6 +30,7 @@ import {
 
 interface StudentDashboardProps {
   semesters: Semester[];
+  platformInfo?: PlatformInfo;
   onSelectLesson: (lesson: Lesson, subject: Subject) => void;
   onOpenPdf?: (pdf: PDFDocument) => void;
   onExploreSemesters: () => void;
@@ -51,10 +52,12 @@ type PrintTarget =
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   semesters,
+  platformInfo,
   onSelectLesson,
   onOpenPdf,
   onExploreSemesters
 }) => {
+  const showMasterCertificate = platformInfo?.componentsVisibility?.showMasterCertificate === true;
   const {
     user,
     progress,
@@ -244,7 +247,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const unlockedCertificatesCount =
     completedSemesters.filter(s => s.pct >= 100).length +
     completedSubjects.filter(s => s.pct >= 100).length +
-    (totalLessonsAll > 0 && completedLessonIds.length >= totalLessonsAll ? 1 : 0);
+    (showMasterCertificate && totalLessonsAll > 0 && completedLessonIds.length >= totalLessonsAll ? 1 : 0);
 
   const completedCount = completedLessonIds.length;
   const overallProgressPercent = totalLessonsAll > 0
@@ -282,7 +285,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   };
 
   return (
-    <div className="py-8 sm:py-12 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors">
+    <div className="py-8 sm:py-12 bg-transparent min-h-screen transition-colors">
       {/* CLEAN PRINT-ONLY SURFACE (for Notebook or Certificates) */}
       {printTarget && (
         <div className="hidden print:block p-8 bg-white text-slate-900 space-y-6" dir="rtl">
@@ -1072,57 +1075,59 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         {/* ============================================================ */}
         {activeTab === 'certificates' && (
           <div className="space-y-6">
-            {/* Master Full Certificate */}
-            <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                    <Award className="w-6 h-6" />
+            {/* Master Full Certificate (controlled by Admin Settings) */}
+            {showMasterCertificate && (
+              <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <Award className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                        إفادة إتمام المسار الكامل للماستر
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        تُفتح تلقائياً عند بلوغ 100% من جميع دروس المنصة ({completedCount} / {totalLessonsAll})
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                      إفادة إتمام المسار الكامل للماستر
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      تُفتح تلقائياً عند بلوغ 100% من جميع دروس المنصة ({completedCount} / {totalLessonsAll})
-                    </p>
-                  </div>
+
+                  {overallProgressPercent >= 100 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerPrint({
+                          kind: 'certificate',
+                          scopeLabel: 'المسار التكويني الكامل',
+                          title: 'ماستر الشريعة والابتكار الرقمي',
+                          subtitle: 'الفصول الأربعة كاملة',
+                          completedCount,
+                          totalCount: totalLessonsAll
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>طباعة / تصدير PDF</span>
+                    </button>
+                  )}
                 </div>
 
-                {overallProgressPercent >= 100 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerPrint({
-                        kind: 'certificate',
-                        scopeLabel: 'المسار التكويني الكامل',
-                        title: 'ماستر الشريعة والابتكار الرقمي',
-                        subtitle: 'الفصول الأربعة كاملة',
-                        completedCount,
-                        totalCount: totalLessonsAll
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-xs cursor-pointer"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>طباعة / تصدير PDF</span>
-                  </button>
+                {overallProgressPercent >= 100 ? (
+                  <div className="p-5 rounded-xl border border-amber-300 dark:border-amber-900 bg-amber-50/40 dark:bg-amber-950/20 text-center space-y-2">
+                    <p className="text-xs font-bold text-amber-800 dark:text-amber-300">إفادة جاهزة للتصدير والطباعة باسم: {displayName}</p>
+                    <span className="inline-block px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-mono text-xs font-bold">
+                      نسبة الإنجاز: 100%
+                    </span>
+                  </div>
+                ) : (
+                  <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
+                    <div className="h-full bg-amber-500 rounded-full transition-all duration-500" style={{ width: `${overallProgressPercent}%` }} />
+                  </div>
                 )}
               </div>
-
-              {overallProgressPercent >= 100 ? (
-                <div className="p-5 rounded-xl border border-amber-300 dark:border-amber-900 bg-amber-50/40 dark:bg-amber-950/20 text-center space-y-2">
-                  <p className="text-xs font-bold text-amber-800 dark:text-amber-300">إفادة جاهزة للتصدير والطباعة باسم: {displayName}</p>
-                  <span className="inline-block px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-mono text-xs font-bold">
-                    نسبة الإنجاز: 100%
-                  </span>
-                </div>
-              ) : (
-                <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
-                  <div className="h-full bg-amber-500 rounded-full transition-all duration-500" style={{ width: `${overallProgressPercent}%` }} />
-                </div>
-              )}
-            </div>
+            )}
 
             {/* Per-Semester Certificates */}
             <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">

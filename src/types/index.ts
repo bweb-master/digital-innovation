@@ -222,6 +222,7 @@ export interface PlatformComponentVisibility {
   showResearchersBanner: boolean;
   showAiTutor: boolean;
   showFooterSocials: boolean;
+  showMasterCertificate?: boolean;
 }
 
 export interface PlatformPageBackground {

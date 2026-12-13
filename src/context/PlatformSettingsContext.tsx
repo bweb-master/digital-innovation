@@ -62,12 +62,14 @@ export const PlatformSettingsProvider: React.FC<PlatformSettingsProviderProps> =
 }) => {
   const storageKey = `sdi_ui_settings_${userId || 'guest'}`;
 
+  const defaultsSignature = JSON.stringify(platformDefaults || {});
+
   const computeMergedDefaults = useCallback((): PlatformUiSettings => {
     return {
       ...DEFAULT_PLATFORM_UI_SETTINGS,
       ...(platformDefaults || {}),
     };
-  }, [platformDefaults]);
+  }, [defaultsSignature]);
 
   const [settings, setSettings] = useState<PlatformUiSettings>(() => {
     const base = {
@@ -86,10 +88,19 @@ export const PlatformSettingsProvider: React.FC<PlatformSettingsProviderProps> =
     return base;
   });
 
-  // Reload user settings whenever active userId changes
+  // Sync when active user changes OR when admin saves updated platformDefaults
   useEffect(() => {
     const base = computeMergedDefaults();
     try {
+      const prevDefaultsSig = localStorage.getItem('sdi_last_platform_defaults');
+      if (defaultsSignature !== '{}' && prevDefaultsSig !== defaultsSignature) {
+        localStorage.setItem('sdi_last_platform_defaults', defaultsSignature);
+        // Apply updated platform defaults directly so global changes take immediate effect
+        localStorage.setItem(storageKey, JSON.stringify(base));
+        setSettings(base);
+        return;
+      }
+
       const raw = localStorage.getItem(storageKey);
       if (raw) {
         setSettings({ ...base, ...JSON.parse(raw) });
@@ -99,7 +110,7 @@ export const PlatformSettingsProvider: React.FC<PlatformSettingsProviderProps> =
       // ignore
     }
     setSettings(base);
-  }, [storageKey, computeMergedDefaults]);
+  }, [storageKey, defaultsSignature, computeMergedDefaults]);
 
   // Apply CSS variables & HTML data attributes dynamically
   useEffect(() => {
@@ -123,13 +134,7 @@ export const PlatformSettingsProvider: React.FC<PlatformSettingsProviderProps> =
     root.setAttribute('data-pattern', settings.showIslamicPattern ? 'true' : 'false');
     root.setAttribute('data-justify-text', settings.justifyText !== false ? 'true' : 'false');
     root.setAttribute('data-highlight-sharia', settings.highlightShariaTexts !== false ? 'true' : 'false');
-
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(settings));
-    } catch {
-      // ignore quota errors
-    }
-  }, [settings, storageKey]);
+  }, [settings]);
 
   // Web Audio API synthesizer (works online & offline without external sound files)
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -273,8 +278,16 @@ export const PlatformSettingsProvider: React.FC<PlatformSettingsProviderProps> =
   }, [settings.clickSoundEnabled, playClickSound]);
 
   const updateSettings = useCallback((partial: Partial<PlatformUiSettings>) => {
-    setSettings(prev => ({ ...prev, ...partial }));
-  }, []);
+    setSettings(prev => {
+      const next = { ...prev, ...partial };
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+      return next;
+    });
+  }, [storageKey]);
 
   const resetSettings = useCallback(() => {
     const base = computeMergedDefaults();

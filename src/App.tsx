@@ -630,7 +630,7 @@ const MainApp: React.FC = () => {
       if (res && res.cloudSynced === false) {
         showToast(res.message);
       } else {
-        showToast('تم اعتماد الإعدادات الافتراضية لجميع زوار المنصة ✅');
+        showToast('تم حفظ وتفعيل الإعدادات الافتراضية لجميع زوار المنصة ✅');
       }
     } finally {
       setIsSavingGlobalDefaults(false);
@@ -754,7 +754,7 @@ const MainApp: React.FC = () => {
                     <span>{t('latestLessons')}</span>
                   </h3>
                   <p className="text-xs text-slate-500">
-                    أحدث الدروس والمحاضرات المعتمدة في السداسيات الأربع
+                    أحدث الدروس والمحاضرات في السداسيات الأربع
                   </p>
                 </div>
 
@@ -989,6 +989,7 @@ const MainApp: React.FC = () => {
         {currentView === 'student-dashboard' && (
           <StudentDashboard
             semesters={visibleSemesters}
+            platformInfo={platformInfo}
             onSelectLesson={(lesson, subject) => handleOpenLesson(lesson, subject)}
             onOpenPdf={handleOpenPdf}
             onExploreSemesters={() => {

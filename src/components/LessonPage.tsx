@@ -703,7 +703,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    showToast('تم تحميل نموذج إكسل (CSV) المعتمد للأسئلة بنجاح');
+    showToast('تم تحميل نموذج إكسل (CSV) للأسئلة بنجاح');
   };
 
   // 2. Download Word (DOC) Question Template
@@ -730,7 +730,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   <strong>إرشادات ملء النموذج:</strong><br>
   - اكتب رقم السؤال واسم السؤال في سطر مستقل.<br>
   - أسفله مباشرة اكتب 4 خيارات (أجوبة).<br>
-  - <strong>تنبيه معتمد:</strong> الخيار الأول (1) هو دائماً الجواب الصحيح، يليه الخيارات الثلاثة الأخرى.<br>
+  - <strong>تنبيه مهم:</strong> الخيار الأول (1) هو دائماً الجواب الصحيح، يليه الخيارات الثلاثة الأخرى.<br>
   - يمكنك كتابة التعليل الأكاديمي بعد الخيارات إن رغبت.<br>
   - عند الانتهاء، احفظ الملف واستورده مباشرة في المنصة عبر زر "استيراد ملف الأسئلة".
 </div>
@@ -782,7 +782,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    showToast('تم تحميل نموذج وورد (DOC) المعتمد للأسئلة بنجاح');
+    showToast('تم تحميل نموذج وورد (DOC) للأسئلة بنجاح');
   };
 
   // 3. Robust File Importer (Supports CSV, Word HTML/DOC, and Text files)
@@ -1069,7 +1069,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   };
 
   return (
-    <div className="py-0 md:py-8 bg-white dark:bg-slate-950 md:bg-slate-50 min-h-screen transition-colors animate-in fade-in duration-200">
+    <div className="py-0 md:py-8 bg-transparent min-h-screen transition-colors animate-in fade-in duration-200">
       <div className="max-w-7xl mx-auto px-0 md:px-6 lg:px-8 space-y-0 md:space-y-8">
         
         {/* Clickable Interactive Breadcrumb Navigation & Top Action Bar (Desktop only; consolidated in floating corner menu on mobile) */}
@@ -3278,7 +3278,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
               <p className="font-bold">تأكيد الإضافة إلى أسئلة الدرس:</p>
               <p className="text-[11px] opacity-90">
                 سيتم حفظ هذه الأسئلة وإضافتها إلى جانب الأسئلة السابقة ({currentLesson.quiz?.length || 0} أسئلة حالية).
-                وفق النموذج المعتمد، الخيار الأول لكل سؤال هو الإجابة الصحيحة دائماً.
+                وفق هذا النموذج، الخيار الأول لكل سؤال هو الإجابة الصحيحة دائماً.
               </p>
             </div>
 

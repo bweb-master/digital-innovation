@@ -242,7 +242,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
   const displayHeroImage = resolveImageUrl(platformInfo.heroImage) || '/media/images/hero/hero-banner.jpg';
 
   return (
-    <div className="md:hidden min-h-screen bg-[#faf8f5] text-slate-800 pb-24 font-sans antialiased relative">
+    <div className="md:hidden min-h-screen bg-transparent text-slate-800 pb-24 font-sans antialiased relative">
       
       {/* Subtle Islamic Geometric Pattern Background Overlay (Light & Gentle) */}
       <div className="fixed inset-0 bg-islamic-pattern opacity-[0.035] pointer-events-none" />
@@ -463,7 +463,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
           <div className="flex items-center justify-between pb-2 border-b border-stone-100">
             <div className="flex items-center gap-2">
               <BookOpen className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-xs font-extrabold text-slate-900">المكتبة الرقمية والمراجع المعتمدة</h3>
+              <h3 className="text-xs font-extrabold text-slate-900">المكتبة الرقمية والمراجع</h3>
             </div>
             <button
               onClick={() => onNavigate('library')}

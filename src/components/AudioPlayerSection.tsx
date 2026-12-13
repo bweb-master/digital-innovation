@@ -216,7 +216,7 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
           لم يتم إدراج تسجيل صوتي لهذا الدرس بعد
         </h4>
         <p className="text-xs text-slate-500 max-w-md mx-auto">
-          تُعرض هنا المحاضرات الصوتية المعتمدة عند إضافتها للدرس.
+          تُعرض هنا المحاضرات الصوتية عند إضافتها للدرس.
         </p>
       </div>
     );

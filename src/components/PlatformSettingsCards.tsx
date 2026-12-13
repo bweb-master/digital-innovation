@@ -131,7 +131,7 @@ export const PlatformSettingsCards: React.FC<PlatformSettingsCardsProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50 transition-colors"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>{isSavingDefaults ? 'جاري الاعتماد...' : 'اعتماد هذه الإعدادات افتراضياً للجميع'}</span>
+              <span>{isSavingDefaults ? 'جاري الحفظ...' : 'حفظ هذه الإعدادات افتراضياً للجميع'}</span>
             </button>
           )}
           <button

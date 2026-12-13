@@ -12,7 +12,7 @@ import {
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  initialMode?: 'login' | 'reset';
+  initialMode?: 'login';
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -20,8 +20,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   initialMode = 'login'
 }) => {
-  const [mode, setMode] = useState<'login' | 'reset' | 'setup-admin'>(initialMode);
-  const { login, resetPassword, bootstrapAdmin, checkAdminNeedsSetup } = useAuth();
+  const [mode, setMode] = useState<'login' | 'setup-admin'>(initialMode);
+  const { login, bootstrapAdmin, checkAdminNeedsSetup } = useAuth();
 
   // Form states
   const [email, setEmail] = useState('');
@@ -86,12 +86,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         } else {
           setError(res.message);
         }
-      } else if (mode === 'reset') {
-        const res = await resetPassword(email);
-        setSuccess(res.message || 'تم إرسال طلب استرجاع كلمة المرور بنجاح');
-        setTimeout(() => {
-          onClose();
-        }, 2200);
       }
     } catch {
       setError('حدث خطأ أثناء معالجة الطلب');
@@ -118,9 +112,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {mode === 'setup-admin' ? <ShieldCheck className="w-6 h-6" /> : 'ش'}
           </div>
           <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-            {mode === 'login' && 'تسجيل الدخول إلى المنصة'}
-            {mode === 'reset' && 'استرجاع كلمة المرور'}
-            {mode === 'setup-admin' && 'إعداد كلمة المرور التأسيسية للمشرف'}
+            {mode === 'login' ? 'تسجيل الدخول إلى المنصة' : 'إعداد كلمة المرور التأسيسية للمشرف'}
           </h3>
           <p className="text-xs text-slate-500">
             ماستر الشريعة والابتكار الرقمي - كلية الشريعة والقانون أيت ملول
@@ -150,7 +142,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
             <div className="space-y-1.5">
               <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                {mode === 'login' ? 'تم تسجيل الدخول بنجاح!' : mode === 'setup-admin' ? 'تم تفعيل حساب المشرف!' : 'تم إرسال الطلب!'}
+                {mode === 'login' ? 'تم تسجيل الدخول بنجاح!' : 'تم تفعيل حساب المشرف!'}
               </h4>
               <p className="text-xs text-slate-600 dark:text-slate-300 max-w-xs mx-auto leading-relaxed">
                 {success}
@@ -181,35 +173,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              {mode !== 'reset' && (
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      {mode === 'setup-admin' ? 'كلمة المرور الجديدة (6 أحرف على الأقل) *' : 'كلمة المرور *'}
-                    </label>
-                    {mode === 'login' && (
-                      <button
-                        type="button"
-                        onClick={() => setMode('reset')}
-                        className="text-[11px] text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-                      >
-                        نسيت كلمة المرور؟
-                      </button>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute top-3 right-3" />
-                    <input
-                      type="password"
-                      required
-                      minLength={mode === 'setup-admin' ? 6 : undefined}
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                      className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:border-amber-500"
-                    />
-                  </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {mode === 'setup-admin' ? 'كلمة المرور الجديدة (6 أحرف على الأقل) *' : 'كلمة المرور *'}
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute top-3 right-3" />
+                  <input
+                    type="password"
+                    required
+                    minLength={mode === 'setup-admin' ? 6 : undefined}
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:border-amber-500"
+                  />
                 </div>
-              )}
+              </div>
 
               {mode === 'setup-admin' && (
                 <div>
@@ -237,9 +216,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   ? 'جاري المعالجة...'
                   : mode === 'login'
                   ? 'دخول'
-                  : mode === 'setup-admin'
-                  ? 'حفظ كلمة المرور والدخول'
-                  : 'إرسال طلب الاسترجاع'}
+                  : 'حفظ كلمة المرور والدخول'}
               </button>
             </form>
 

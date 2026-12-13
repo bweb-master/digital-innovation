@@ -148,7 +148,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
           {/* Email (Readonly) & Gender */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="font-bold text-slate-700">البريد الإلكتروني المعتمد</label>
+              <label className="font-bold text-slate-700">البريد الإلكتروني</label>
               <div className="relative">
                 <input
                   type="email"

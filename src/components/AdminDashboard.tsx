@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Semester, Subject, Lesson, User, UserRole, AssistantPublishMode, PlatformInfo, StudentResearcher, AudioItem, PDFDocument, VideoItem, PlatformUiSettings, PlatformComponentVisibility, PlatformPageBackground, PlatformBackgrounds } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { usePlatformSettings } from '../context/PlatformSettingsContext';
 import { SilhouetteAvatar } from './SilhouetteAvatar';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { MediaLinkField } from './MediaLinkField';
@@ -140,6 +141,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     requiresSupervisorApproval,
     getAuthHeaders
   } = useAuth();
+  const { settings: currentUiSettings } = usePlatformSettings();
 
   // Strict Root Supervisor check: only bwebtice@gmail.com and classevirtuelle6@gmail.com can manage users and download packages
   const isAuthorizedRoot = Boolean(
@@ -275,6 +277,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     showResearchersBanner: platformInfo.componentsVisibility?.showResearchersBanner ?? true,
     showAiTutor: false,
     showFooterSocials: platformInfo.componentsVisibility?.showFooterSocials ?? true,
+    showMasterCertificate: platformInfo.componentsVisibility?.showMasterCertificate ?? false,
   });
   const [pageBackgroundsField, setPageBackgroundsField] = useState<PlatformBackgrounds>(
     platformInfo.pageBackgrounds || {}
@@ -282,6 +285,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [activeBgTarget, setActiveBgTarget] = useState<keyof PlatformBackgrounds>('platform');
   const [settingsCategory, setSettingsCategory] = useState<'all' | 'reading_media' | 'backgrounds' | 'branding_components'>('all');
   const [isSavingDefaults, setIsSavingDefaults] = useState(false);
+  const [settingsSaveNotice, setSettingsSaveNotice] = useState<{ text: string; type: 'success' | 'error'; time: string } | null>(null);
   const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
 
   useEffect(() => {
@@ -315,6 +319,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showResearchersBanner: platformInfo.componentsVisibility?.showResearchersBanner ?? true,
       showAiTutor: false,
       showFooterSocials: platformInfo.componentsVisibility?.showFooterSocials ?? true,
+      showMasterCertificate: platformInfo.componentsVisibility?.showMasterCertificate ?? false,
     });
     setPageBackgroundsField(platformInfo.pageBackgrounds || {});
   }, [platformInfo]);
@@ -633,6 +638,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       footerCopyrightText: footerCopyrightField.trim() || undefined,
       componentsVisibility: visibilityField,
       pageBackgrounds: pageBackgroundsField,
+      defaultUiSettings: currentUiSettings,
       supervisor: {
         ...platformInfo.supervisor,
         name: supervisorName,
@@ -645,10 +651,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
 
     const res = await onUpdatePlatformInfo(updated);
+    const nowTime = new Date().toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     if (res && res.cloudSynced === false) {
-      showAlert(res.message, 'error');
+      const msg = res.message || 'تم حفظ وتفعيل الإعدادات محلياً في المتصفح';
+      setSettingsSaveNotice({ text: msg, type: 'success', time: nowTime });
+      showAlert(msg, 'success');
     } else {
-      showAlert('تم حفظ بيانات وإعدادات المنصة وجميع مكوناتها بنجاح ✅');
+      const msg = 'تم حفظ وتفعيل جميع إعدادات المنصة ومكوناتها بنجاح ✅';
+      setSettingsSaveNotice({ text: msg, type: 'success', time: nowTime });
+      showAlert(msg, 'success');
     }
   };
 
@@ -661,10 +672,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         defaultUiSettings: uiDefaults,
       };
       const res = await onUpdatePlatformInfo(updated);
+      const nowTime = new Date().toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       if (res && res.cloudSynced === false) {
-        showAlert(res.message, 'error');
+        const msg = res.message || 'تم حفظ وتفعيل إعدادات القراءة والمظهر في المتصفح';
+        setSettingsSaveNotice({ text: msg, type: 'success', time: nowTime });
+        showAlert(msg, 'success');
       } else {
-        showAlert('تم اعتماد إعدادات الخط والصوت والمظهر كوضع افتراضي لجميع الزوار ✅');
+        const msg = 'تم حفظ وتفعيل إعدادات الخط والصوت والمظهر للجميع بنجاح ✅';
+        setSettingsSaveNotice({ text: msg, type: 'success', time: nowTime });
+        showAlert(msg, 'success');
       }
     } finally {
       setIsSavingDefaults(false);
@@ -1158,7 +1174,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {
           id: `pdf-${Date.now()}`,
           lessonId,
-          title: newLessonPdfTitle.trim() || 'مطبوعة الدرس المعتمدة (PDF)',
+          title: newLessonPdfTitle.trim() || 'مطبوعة الدرس (PDF)',
           fileUrl: normalizeMediaPath(newLessonPdfUrl.trim()) || 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'
         }
       ] : [],
@@ -1443,7 +1459,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               تدبير المحتوى البيداغوجي والمشرف والطلبة الباحثين
             </h1>
             <p className="text-xs text-slate-500">
-              {isAdmin ? `حساب المشرف العام المعتمد: bwebtice@gmail.com` : `صلاحية التعديل والإضافة الممنوحة للمساعد الأكاديمي`}
+              {isAdmin ? `حساب المشرف العام: bwebtice@gmail.com` : `صلاحية التعديل والإضافة الممنوحة للمساعد الأكاديمي`}
             </p>
           </div>
 
@@ -1626,13 +1642,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* Global Floating Toast Alert Notification */}
         {alertMsg && (
-          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[100] max-w-md w-full px-4 animate-in slide-in-from-top-4 fade-in duration-200 pointer-events-none">
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[120] max-w-md w-full px-4 animate-in slide-in-from-bottom-4 fade-in duration-200 pointer-events-none">
             <div className={`p-4 rounded-2xl flex items-center gap-3 text-xs font-bold shadow-2xl border backdrop-blur-md ${
               alertMsg.type === 'success' 
-                ? 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200 shadow-emerald-950/50' 
-                : 'bg-rose-950/95 border-rose-500/50 text-rose-200 shadow-rose-950/50'
+                ? 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100 shadow-emerald-950/50' 
+                : 'bg-rose-950/95 border-rose-500/50 text-rose-100 shadow-rose-950/50'
             }`}>
-              <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
+              {alertMsg.type === 'success' ? (
+                <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
+              ) : (
+                <AlertCircle className="w-5 h-5 shrink-0 text-rose-400" />
+              )}
               <span className="flex-1 leading-relaxed">{alertMsg.text}</span>
             </div>
           </div>
@@ -1845,7 +1865,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     اختر الفصل الدراسي للتعديل والإشراف
                   </h3>
                   <p className="text-xs text-slate-500">
-                    يمكنك إضافة مواد جديدة، تعديل المحاور، ورفع المراجع والفيديوهات وفق الصلاحيات المعتمدة
+                    يمكنك إضافة مواد جديدة، تعديل المحاور، ورفع المراجع والفيديوهات وفق الصلاحيات الممنوحة
                   </p>
                 </div>
 
@@ -1855,7 +1875,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="button"
                       onClick={() => setShowRestoreConfirm(true)}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all cursor-pointer border border-slate-300 dark:border-slate-700"
-                      title="استرجاع كافة الفصول الأربعة والمواد الـ 18 المعتمدة"
+                      title="استرجاع كافة الفصول الأربعة والمواد الـ 18"
                     >
                       <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
                       <span>استرجاع الفصول الأربعة كاملة</span>
@@ -2392,6 +2412,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
+            {settingsSaveNotice && (
+              <div className="p-4 rounded-2xl border border-emerald-400/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-3 shadow-xs animate-in fade-in">
+                <div className="flex items-center gap-2.5 text-xs font-bold">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>{settingsSaveNotice.text}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-300">{settingsSaveNotice.time}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSaveNotice(null)}
+                    className="p-1 rounded-lg hover:bg-emerald-200/50 dark:hover:bg-emerald-900/50 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Category 1: Sharia Typography, Reading & Media Interaction Cards */}
             {(settingsCategory === 'all' || settingsCategory === 'reading_media') && (
               <div className="p-6 sm:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-5">
@@ -2701,7 +2740,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     rows={2}
                     value={heroDescField}
                     onChange={e => setHeroDescField(e.target.value)}
-                    placeholder="اتركه فارغاً لاستخدام الوصف الافتراضي المعتمد"
+                    placeholder="اتركه فارغاً لاستخدام الوصف الافتراضي"
                     className="w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                   />
                 </div>
@@ -2849,6 +2888,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     { key: 'showLatestLessons', label: 'قسم أحدث الدروس والمحاضرات', desc: 'إبراز آخر 3 دروس محدثة في الرئيسية' },
                     { key: 'showResearchersBanner', label: 'بطاقة تعريف الماستر والباحثين', desc: 'بانر الانتساب الجامعي وبطاقات الباحثين' },
                     { key: 'showFooterSocials', label: 'أيقونات التواصل بالتذييل', desc: 'روابط القناة والموقع والبريد أسفل المنصة' },
+                    { key: 'showMasterCertificate', label: 'خانة إفادة إتمام المسار الكامل للماستر', desc: 'إظهار أو إخفاء إفادة إتمام المسار الكامل في صفحة الطالب والزائر' },
                   ].map(item => {
                     const k = item.key as keyof PlatformComponentVisibility;
                     const checked = visibilityField[k];
@@ -2880,7 +2920,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </>
               )}
 
-              <div className="flex justify-end pt-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                {settingsSaveNotice ? (
+                  <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-400/50 text-emerald-800 dark:text-emerald-200 text-xs font-bold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>{settingsSaveNotice.text}</span>
+                  </div>
+                ) : (
+                  <span />
+                )}
                 <button
                   type="submit"
                   className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-md transition-all cursor-pointer"
@@ -3175,7 +3223,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-2">
                 <div className="flex items-center justify-between text-indigo-500">
                   <FileArchive className="w-5 h-5" />
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400">مراجع معتمدة</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400">مراجع رقمية</span>
                 </div>
                 <p className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white font-mono tabular-nums">
                   {totalPdfs}
@@ -3280,7 +3328,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <td className="p-3.5 text-center">
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400">
                               <CheckCircle2 className="w-3 h-3" />
-                              <span>مكتمل ومعتمد</span>
+                              <span>مكتمل</span>
                             </span>
                           </td>
                         </tr>
@@ -3296,7 +3344,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div>
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Award className="w-4 h-4 text-amber-500" />
-                  <span>توزيع هيئة التدريس والأساتذة المشرفين والمقررات المعتمدة</span>
+                  <span>توزيع هيئة التدريس والأساتذة المشرفين والمقررات</span>
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
                   بيان الوحدات الدراسية وهيئة التدريس برئاسة الدكتور عبد الكريم خلفي وتغطية الدروس والوسائط
@@ -3313,7 +3361,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="p-3.5 text-center">المحاور المكتملة</th>
                       <th className="p-3.5 text-center">التسجيلات والوسائط</th>
                       <th className="p-3.5 text-center">أسئلة الاختبار</th>
-                      <th className="p-3.5 text-center">الاعتماد</th>
+                      <th className="p-3.5 text-center">الحالة</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -3360,7 +3408,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </td>
                           <td className="p-3.5 text-center">
                             <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                              معتمد أكاديمياً
+                              مُدرج بالمنهج
                             </span>
                           </td>
                         </tr>
@@ -3930,7 +3978,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="space-y-2 p-2.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/60">
                     <input
                       type="text"
-                      placeholder="مثال: مطبوعة المقرر المعتمدة (PDF)"
+                      placeholder="مثال: مطبوعة المقرر (PDF)"
                       value={editLessonPdfTitle}
                       onChange={e => setEditLessonPdfTitle(e.target.value)}
                       className="w-full p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"

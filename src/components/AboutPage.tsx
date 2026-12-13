@@ -235,7 +235,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   };
 
   return (
-    <div className="relative py-10 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors overflow-hidden">
+    <div className="relative py-10 bg-transparent min-h-screen transition-colors overflow-hidden">
       <PageBackgroundLayer background={platformInfo.pageBackgrounds?.about} />
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
         

@@ -319,7 +319,7 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
   const progressPercent = totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 0;
 
   return (
-    <div className="py-8 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors animate-in fade-in duration-200">
+    <div className="py-8 bg-transparent min-h-screen transition-colors animate-in fade-in duration-200">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         
         {/* Clickable Interactive Breadcrumb Navigation & Back Button */}

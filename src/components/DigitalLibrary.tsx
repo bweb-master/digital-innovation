@@ -105,7 +105,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
   };
 
   return (
-    <div className="relative py-12 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors overflow-hidden">
+    <div className="relative py-12 bg-transparent min-h-screen transition-colors overflow-hidden">
       <PageBackgroundLayer background={platformInfo?.pageBackgrounds?.library} />
 
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
@@ -123,7 +123,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
               المكتبة الرقمية لماستر الشريعة والابتكار الرقمي
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              تصفح واقرأ مئات الوثائق، والبحوث الأكاديمية، وكتب الأصول، والمذكرات الرقمية المعتمدة بكلية الشريعة والقانون أيت ملول.
+              تصفح واقرأ مئات الوثائق، والبحوث الأكاديمية، وكتب الأصول، والمذكرات الرقمية بكلية الشريعة والقانون أيت ملول.
             </p>
           </div>
 
@@ -409,7 +409,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                 </div>
                 <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 col-span-2 sm:col-span-1">
                   <span className="text-[10px] text-slate-500 block mb-0.5">حجم الوثيقة:</span>
-                  <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold block">{selectedDetail.pdf.size || 'PDF معتمد'}</span>
+                  <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold block">{selectedDetail.pdf.size || 'PDF'}</span>
                 </div>
               </div>
 
@@ -419,7 +419,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                   <span>تأصيل ومحاور المرجع الأكاديمي</span>
                 </h4>
                 <p className="p-3.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-800/40 text-slate-700 dark:text-slate-300">
-                  مرجع بحثي معتمد ومذكرة بيداغوجية تخصصية تخدم طلبة ماستر الشريعة والابتكار الرقمي، تجمع بين التأصيل الفقهي والتقني.
+                  مرجع بحثي ومذكرة بيداغوجية تخصصية تخدم طلبة ماستر الشريعة والابتكار الرقمي، تجمع بين التأصيل الفقهي والتقني.
                 </p>
               </div>
             </div>

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { resolveVideoEmbedUrl, detectMediaSourceBadge } from '../utils/mediaUrl';
-import { X, Maximize2, Minimize2, Video, Shield, Edit3, Check, Link, Copy, Menu } from 'lucide-react';
+import { X, Maximize2, Minimize2, Video, Edit3, Check, Link, Copy, Menu } from 'lucide-react';
 
 interface VideoModalProps {
   video: VideoItem | null;
@@ -247,13 +247,11 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
         </div>
 
         {/* Desktop Player Bottom Bar */}
-        <div className="hidden sm:flex px-5 py-2.5 bg-slate-900 border-t border-slate-800 flex-wrap items-center justify-between text-xs text-slate-400 gap-2">
-          <div className="flex items-center gap-2">
-            <Shield className="w-3.5 h-3.5 text-amber-500" />
-            <span>مشاهدة مدمجة داخل المنصة</span>
+        {video.duration && (
+          <div className="hidden sm:flex px-5 py-2.5 bg-slate-900 border-t border-slate-800 items-center justify-end text-xs text-slate-400">
+            <span className="font-mono text-slate-400">{video.duration}</span>
           </div>
-          <span className="font-mono text-slate-400">{video.duration}</span>
-        </div>
+        )}
       </div>
 
       {/* Mobile Consolidated Corner Menu Button */}

@@ -61,7 +61,7 @@ export const Hero: React.FC<HeroProps> = ({
   const showHeroStats = vis?.showHeroStats !== false;
 
   return (
-    <section className="relative overflow-hidden bg-gradient-to-b from-[#fbf9f4] via-[#f7f4ec] to-[#f5f1e8] text-slate-900 pt-10 pb-16 lg:pt-16 lg:pb-24 border-b border-amber-600/20">
+    <section className="relative overflow-hidden bg-transparent text-slate-900 pt-10 pb-16 lg:pt-16 lg:pb-24 border-b border-amber-600/20">
       {/* Decorative Islamic Geometric Ambient Lighting */}
       <div className="absolute inset-0 bg-islamic-pattern opacity-[0.035] pointer-events-none" />
       <div className="absolute -top-40 right-10 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -217,7 +217,7 @@ export const Hero: React.FC<HeroProps> = ({
               </div>
               <div>
                 <p className="text-2xl font-black text-slate-900 font-mono tabular-nums">{stats.totalSubjects}</p>
-                <p className="text-xs text-slate-600 font-medium">مادة دراسية معتمدة</p>
+                <p className="text-xs text-slate-600 font-medium">مادة دراسية</p>
               </div>
             </div>
 

@@ -18,8 +18,12 @@
     scroll-behavior: smooth;
   }
 
-  body {
+  body,
+  .font-sans {
     font-family: var(--app-font-family);
+  }
+
+  body {
     line-height: var(--app-line-height);
     background-color: var(--app-bg-color);
   }
@@ -27,6 +31,10 @@
   html[data-justify-text="true"] .sharia-prose {
     text-align: justify;
     text-justify: inter-word;
+  }
+
+  html[data-justify-text="false"] .sharia-prose {
+    text-align: start;
   }
 
   .sharia-prose p + p,

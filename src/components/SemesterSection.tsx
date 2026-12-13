@@ -70,7 +70,7 @@ export const SemesterSection: React.FC<SemesterSectionProps> = ({
   };
 
   return (
-    <section id="semesters-section" className="relative py-16 bg-slate-50 dark:bg-slate-950 transition-colors overflow-hidden">
+    <section id="semesters-section" className="relative py-16 bg-transparent transition-colors overflow-hidden">
       <PageBackgroundLayer background={platformInfo?.pageBackgrounds?.semesters} />
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
         

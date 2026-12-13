@@ -15,7 +15,7 @@ import {
 export const PRESET_HERO_IMAGES = [
   {
     id: 'chariaa-digital-original',
-    title: 'صورة الماستر الأصلية المعتمدة',
+    title: 'صورة الماستر الأصلية',
     url: '/src/assets/images/hero_chariaa_digital_1791918826933.jpg'
   },
   {
