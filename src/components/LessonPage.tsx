@@ -8,12 +8,15 @@ import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { MediaLinkField } from './MediaLinkField';
 import { ShareModal } from './ShareModal';
+import { ShariaFormattedText } from './ShariaFormattedText';
 import { resolveVideoEmbedUrl, resolveAudioSource, getVideoThumbnailUrl, normalizeMediaPath } from '../utils/mediaUrl';
 import {
   slugifyLessonId,
   sanitizeCustomSlug,
   getProfessorCreditLabel,
-  hasValidResearcherName
+  hasValidResearcherName,
+  getLessonSharePath,
+  buildAcademicCitation
 } from '../utils/shareLink';
 import { 
   ArrowLeft, 
@@ -53,7 +56,11 @@ import {
   Home,
   FileSpreadsheet,
   FileCheck,
-  Menu
+  Menu,
+  Bookmark,
+  BookmarkCheck,
+  StickyNote,
+  Compass
 } from 'lucide-react';
 
 interface LessonPageProps {
@@ -97,6 +104,9 @@ export const LessonPage: React.FC<LessonPageProps> = ({
     canManageMedia,
     canManageQuizzes,
     recordLessonVisited,
+    toggleBookmarkLesson,
+    toggleBookmarkPdf,
+    saveLessonNote,
     getAuthHeaders
   } = useAuth();
   const { t, isRtl } = useLanguage();
@@ -105,6 +115,8 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   const [currentSubject, setCurrentSubject] = useState<Subject>(subject);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [showMobileCornerMenu, setShowMobileCornerMenu] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [isSavingNote, setIsSavingNote] = useState(false);
 
   useEffect(() => {
     setCurrentLesson(lesson);
@@ -114,6 +126,10 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   useEffect(() => {
     setCurrentSubject(subject);
   }, [subject]);
+
+  useEffect(() => {
+    setNoteDraft(progress?.lessonNotes?.[currentLesson.id]?.text || '');
+  }, [currentLesson.id, progress?.lessonNotes?.[currentLesson.id]?.text]);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const showToast = (msg: string) => {
@@ -152,14 +168,14 @@ export const LessonPage: React.FC<LessonPageProps> = ({
     setHeaderModalOpen(true);
   };
 
-  const handleCopyField = async (text: string) => {
+  const handleCopyField = async (text: string, customToast = 'تم نسخ الرابط إلى الحافظة') => {
     if (!text) {
-      showToast('لا يوجد رابط لنسخه');
+      showToast('لا يوجد نص لنسخه');
       return;
     }
     try {
       await navigator.clipboard.writeText(text);
-      showToast('تم نسخ الرابط إلى الحافظة');
+      showToast(customToast);
     } catch {
       try {
         const el = document.createElement('textarea');
@@ -168,10 +184,32 @@ export const LessonPage: React.FC<LessonPageProps> = ({
         el.select();
         document.execCommand('copy');
         document.body.removeChild(el);
-        showToast('تم نسخ الرابط إلى الحافظة');
+        showToast(customToast);
       } catch {
-        showToast('تعذر نسخ الرابط تلقائياً');
+        showToast('تعذر النسخ تلقائياً');
       }
+    }
+  };
+
+  const handleCopyWithCitation = async (excerpt: string) => {
+    const formatted = buildAcademicCitation({
+      excerpt,
+      lessonTitle: currentLesson.title,
+      subjectTitle: currentSubject.title,
+      professor: currentSubject.professor,
+      professorTitle: currentSubject.professorTitle,
+      lessonId: currentLesson.id
+    });
+    await handleCopyField(formatted, 'تم نسخ النص متبوعاً بالتوثيق الأكاديمي الكامل');
+  };
+
+  const handleSavePersonalNote = async () => {
+    setIsSavingNote(true);
+    try {
+      await saveLessonNote(currentLesson.id, noteDraft);
+      showToast(noteDraft.trim() ? 'تم حفظ ملاحظتك الأكاديمية في دفترك بنجاح' : 'تم مسح الملاحظة');
+    } finally {
+      setIsSavingNote(false);
     }
   };
 
@@ -1078,7 +1116,29 @@ export const LessonPage: React.FC<LessonPageProps> = ({
             </span>
           </nav>
 
-          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
+            {(() => {
+              const isBookmarked = Boolean(progress?.bookmarkedLessonIds?.includes(currentLesson.id));
+              return (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await toggleBookmarkLesson(currentLesson.id);
+                    showToast(isBookmarked ? 'تمت إزالة الدرس من المحفوظات' : 'تم حفظ الدرس في قائمة المراجعة');
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition-colors shadow-xs cursor-pointer ${
+                    isBookmarked
+                      ? 'bg-amber-500 text-slate-950 border-amber-500'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-amber-400'
+                  }`}
+                  title={isBookmarked ? 'إزالة من المحفوظات للمراجعة' : 'حفظ الدرس للرجوع إليه لاحقاً'}
+                >
+                  {isBookmarked ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+                  <span>{isBookmarked ? 'محفوظ للمراجعة' : 'حفظ للمراجعة'}</span>
+                </button>
+              );
+            })()}
+
             <button
               type="button"
               onClick={() => setShareModalOpen(true)}
@@ -1168,7 +1228,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start lg:self-center">
-              {currentLesson.thumbnail && (
+              {(canEditCurriculum || canManageMedia) && currentLesson.thumbnail && (
                 <button
                   type="button"
                   onClick={() => handleCopyField(currentLesson.thumbnail!)}
@@ -1333,13 +1393,22 @@ export const LessonPage: React.FC<LessonPageProps> = ({
               </div>
 
               {currentLesson.summary && (
-                <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-1">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-400">
-                    خلاصة المحور التأسيسي
-                  </h4>
-                  <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                    {currentLesson.summary}
-                  </p>
+                <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-400">
+                      خلاصة المحور التأسيسي
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyWithCitation(currentLesson.summary || '')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 dark:bg-slate-900/80 hover:bg-amber-500 hover:text-slate-950 text-amber-800 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800 text-[11px] font-bold transition-colors cursor-pointer"
+                      title="نسخ الخلاصة مع التوثيق الأكاديمي"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>نسخ مع التوثيق</span>
+                    </button>
+                  </div>
+                  <ShariaFormattedText text={currentLesson.summary} className="text-sm" />
                 </div>
               )}
 
@@ -1367,6 +1436,16 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                         </button>
 
                         <div className="flex items-center gap-2 shrink-0 mr-2">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyWithCitation(`${section.title}\n${section.body}`)}
+                            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-amber-400 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition-colors cursor-pointer"
+                            title="نسخ المحور أو الاقتباس مع التوثيق الأكاديمي"
+                          >
+                            <Copy className="w-3 h-3 text-amber-500" />
+                            <span>نسخ التوثيق</span>
+                          </button>
+
                           {canEditCurriculum && (
                             <>
                               <button
@@ -1402,8 +1481,24 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                       </div>
 
                       {isOpen && (
-                        <div className="p-6 border-t border-slate-100 dark:border-slate-800 text-sm sm:text-base leading-relaxed text-slate-700 dark:text-slate-300 space-y-5">
-                          <p className="leading-loose whitespace-pre-line">{section.body}</p>
+                        <div className="p-6 border-t border-slate-100 dark:border-slate-800 space-y-5">
+                          {section.type === 'quote' ? (
+                            <blockquote className="p-5 rounded-2xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-300/40 dark:border-amber-900/40 my-1">
+                              <div className="flex items-start gap-3">
+                                <Quote className="w-6 h-6 text-amber-500 shrink-0 mt-1" />
+                                <div className="flex-1 space-y-2">
+                                  <ShariaFormattedText text={section.body} isQuote />
+                                  {section.quoteAuthor && (
+                                    <footer className="mt-2 text-xs font-sans not-italic text-amber-700 dark:text-amber-400 font-bold">
+                                      — {section.quoteAuthor}
+                                    </footer>
+                                  )}
+                                </div>
+                              </div>
+                            </blockquote>
+                          ) : (
+                            <ShariaFormattedText text={section.body} />
+                          )}
 
                           {section.type === 'table' && section.tableData && (
                             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 my-4">
@@ -1432,26 +1527,170 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                             </div>
                           )}
 
-                          {section.type === 'quote' && (
-                            <blockquote className="p-5 rounded-2xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-300/40 dark:border-amber-900/40 italic font-serif-islamic text-lg text-slate-800 dark:text-amber-200 my-4">
-                              <div className="flex items-start gap-3">
-                                <Quote className="w-6 h-6 text-amber-500 shrink-0 mt-1" />
-                                <div>
-                                  <p className="leading-relaxed">"{section.body}"</p>
-                                  {section.quoteAuthor && (
-                                    <footer className="mt-2 text-xs font-sans not-italic text-amber-700 dark:text-amber-400 font-bold">
-                                      — {section.quoteAuthor}
-                                    </footer>
-                                  )}
-                                </div>
-                              </div>
-                            </blockquote>
-                          )}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800/80">
+                            <span className="text-[11px] text-slate-400">
+                              {currentSubject.title} · {currentLesson.title}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyWithCitation(section.body)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-500 hover:text-slate-950 text-amber-800 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800 text-[11px] font-bold transition-colors cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>نسخ الاقتباس مع التوثيق الأكاديمي</span>
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Personal Academic Notes Editor */}
+              <div className="p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                      <StickyNote className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                        ملاحظاتي الأكاديمية على هذا الدرس
+                      </h4>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        تُحفظ تلقائياً في «مذكراتي الأكاديمية» داخل لوحة الطالب للمراجعة والطباعة قبل الامتحانات
+                      </p>
+                    </div>
+                  </div>
+                  {progress?.lessonNotes?.[currentLesson.id]?.updatedAt && (
+                    <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                      آخر حفظ: {new Date(progress.lessonNotes[currentLesson.id].updatedAt).toLocaleDateString('ar-MA')}
+                    </span>
+                  )}
+                </div>
+
+                <textarea
+                  rows={3}
+                  value={noteDraft}
+                  onChange={e => setNoteDraft(e.target.value)}
+                  placeholder="اكتب خلاصة الدرس، الفوائد الأصولية، أو الأسئلة البحثية التي ترغب بالرجوع إليها لاحقاً..."
+                  className="w-full p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:border-amber-500 leading-relaxed"
+                />
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={isSavingNote}
+                    onClick={handleSavePersonalNote}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-amber-400 dark:text-slate-950 text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{isSavingNote ? 'جاري الحفظ...' : 'حفظ في مذكراتي الأكاديمية'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Automatic Completion Status & Suggested Next Step Banner */}
+              <div className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${
+                isCompleted
+                  ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900/60'
+                  : 'bg-gradient-to-l from-amber-50/80 via-white to-sky-50/70 dark:from-amber-950/20 dark:via-slate-900 dark:to-sky-950/20 border-amber-200/80 dark:border-amber-900/50'
+              }`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      isCompleted
+                        ? 'bg-emerald-500 text-white'
+                        : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                    }`}>
+                      {isCompleted ? <CheckCircle2 className="w-5 h-5" /> : <Compass className="w-5 h-5" />}
+                    </div>
+                    <div className="space-y-0.5">
+                      <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                        {isCompleted
+                          ? 'تم توثيق إتمامك لهذا الدرس بنجاح'
+                          : 'أنهيت قراءة المحاور؟ إليك الخطوة التالية المقترحة'}
+                      </h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        {isCompleted
+                          ? (nextLesson
+                              ? `يمكنك الآن الانتقال إلى الدرس التالي: «${nextLesson.title}» أو مراجعة الاختبار والوثائق.`
+                              : 'أتممت آخر دروس هذا المقرر بنجاح — يمكنك مراجعة إفادة إتمام المادة في لوحة الطالب.')
+                          : ((currentLesson.audios?.length || 0) > 0
+                              ? 'استمع للمحاضرة الصوتية المرفقة أو اختبر فهمك عبر الاختبار التفاعلي، ثم حدّد الدرس كمكتمل.'
+                              : (currentLesson.quiz?.length || 0) > 0
+                                ? 'اختبر استيعابك في الاختبار التفاعلي للدرس أو راجع المراجع المرفقة.'
+                                : 'اضغط «تحديد كمكتمل» لحساب هذا الدرس ضمن نسبة تقدمك وانتقل للمحور الموالي.')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleComplete}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                      isCompleted
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
+                    }`}
+                  >
+                    {isCompleted ? '✓ درس مكتمل' : 'تحديد الدرس كمكتمل'}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                  {(currentLesson.audios?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('audios')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      <Headphones className="w-3.5 h-3.5" />
+                      <span>الانتقال للمحاضرة الصوتية ({currentLesson.audios.length})</span>
+                    </button>
+                  )}
+                  {(currentLesson.videos?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('videos')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-400/30 text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      <span>المحاضرات المرئية ({currentLesson.videos.length})</span>
+                    </button>
+                  )}
+                  {(currentLesson.pdfs?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('pdfs')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-400/30 text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>المراجع المرفقة ({currentLesson.pdfs.length})</span>
+                    </button>
+                  )}
+                  {(currentLesson.quiz?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('quiz')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                      <span>اختبر فهمك ({currentLesson.quiz?.length})</span>
+                    </button>
+                  )}
+                  {nextLesson && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectLesson(nextLesson)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold cursor-pointer transition-colors mr-auto"
+                    >
+                      <span>الدرس التالي: {nextLesson.title}</span>
+                      {isRtl ? <ChevronLeft className="w-3.5 h-3.5" /> : <ChevronRightIcon className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1510,16 +1749,36 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                       </div>
 
                       <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onOpenPdf(pdf)}
-                            className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                          >
-                            <Eye className="w-4 h-4" />
-                            <span>عرض وقراءة المرجع داخل المنصة</span>
-                          </button>
-                        </div>
+                        {(() => {
+                          const isPdfSaved = Boolean(progress?.bookmarkedPdfIds?.includes(pdf.id));
+                          return (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await toggleBookmarkPdf(pdf.id);
+                                  showToast(isPdfSaved ? 'تمت إزالة الوثيقة من المحفوظات' : 'تم حفظ الوثيقة للمراجعة لاحقاً');
+                                }}
+                                className={`p-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                                  isPdfSaved
+                                    ? 'bg-amber-500 text-slate-950 border-amber-500'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                                }`}
+                                title={isPdfSaved ? 'إزالة من المحفوظات' : 'حفظ الوثيقة للمراجعة لاحقاً'}
+                              >
+                                {isPdfSaved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenPdf(pdf)}
+                                className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                              >
+                                <Eye className="w-4 h-4" />
+                                <span>عرض وقراءة المرجع داخل المنصة</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
 
                         {(canEditCurriculum || canManagePdfs) && (
                           <div className="flex items-center justify-end gap-1.5 pt-1">
@@ -1671,31 +1930,33 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                           </p>
                         </div>
 
-                        <div
-                          onClick={e => e.stopPropagation()}
-                          className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleCopyField(video.youtubeUrl)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-300 text-slate-600 dark:text-slate-300 text-[11px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
-                            title="نسخ رابط الفيديو"
+                        {(canEditCurriculum || canManageMedia) && (
+                          <div
+                            onClick={e => e.stopPropagation()}
+                            className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800"
                           >
-                            <Copy className="w-3 h-3" />
-                            <span>نسخ رابط الفيديو</span>
-                          </button>
-                          {getVideoThumbnailUrl(video.youtubeUrl, video.thumbnail) && (
                             <button
                               type="button"
-                              onClick={() => handleCopyField(getVideoThumbnailUrl(video.youtubeUrl, video.thumbnail)!)}
+                              onClick={() => handleCopyField(video.youtubeUrl)}
                               className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-300 text-slate-600 dark:text-slate-300 text-[11px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
-                              title="نسخ رابط الصورة المصغرة للفيديو"
+                              title="نسخ رابط الفيديو"
                             >
-                              <ImageIcon className="w-3 h-3" />
-                              <span>نسخ رابط الصورة المصغرة</span>
+                              <Copy className="w-3 h-3" />
+                              <span>نسخ رابط الفيديو</span>
                             </button>
-                          )}
-                        </div>
+                            {getVideoThumbnailUrl(video.youtubeUrl, video.thumbnail) && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyField(getVideoThumbnailUrl(video.youtubeUrl, video.thumbnail)!)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-300 text-slate-600 dark:text-slate-300 text-[11px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                                title="نسخ رابط الصورة المصغرة للفيديو"
+                              >
+                                <ImageIcon className="w-3 h-3" />
+                                <span>نسخ رابط الصورة المصغرة</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {(canEditCurriculum || canManageMedia) && (
                           <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -2104,23 +2365,45 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                     ))}
                   </div>
 
-                  {/* Quick Actions: Complete + Share */}
-                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  {/* Quick Actions: Complete + Bookmark + Share */}
+                  <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
                     <button
                       type="button"
                       onClick={async () => {
                         await handleToggleComplete();
                         setShowMobileCornerMenu(false);
                       }}
-                      className={`px-2.5 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                      className={`px-2 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
                         isCompleted
                           ? 'bg-emerald-600 text-white'
                           : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isCompleted ? 'مكتمل بنجاح' : 'تحديد كمكتمل'}</span>
+                      <span>{isCompleted ? 'مكتمل' : 'إتمام'}</span>
                     </button>
+
+                    {(() => {
+                      const isSaved = Boolean(progress?.bookmarkedLessonIds?.includes(currentLesson.id));
+                      return (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await toggleBookmarkLesson(currentLesson.id);
+                            showToast(isSaved ? 'تمت الإزالة من المحفوظات' : 'تم حفظ الدرس للمراجعة');
+                            setShowMobileCornerMenu(false);
+                          }}
+                          className={`px-2 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                            isSaved
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {isSaved ? <BookmarkCheck className="w-3.5 h-3.5 shrink-0" /> : <Bookmark className="w-3.5 h-3.5 shrink-0" />}
+                          <span>{isSaved ? 'محفوظ' : 'حفظ'}</span>
+                        </button>
+                      );
+                    })()}
 
                     <button
                       type="button"
@@ -2128,10 +2411,10 @@ export const LessonPage: React.FC<LessonPageProps> = ({
                         setShowMobileCornerMenu(false);
                         setShareModalOpen(true);
                       }}
-                      className="px-2.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                      className="px-2 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <Share2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>مشاركة الدرس</span>
+                      <span>مشاركة</span>
                     </button>
                   </div>
 
@@ -3057,7 +3340,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
       <ShareModal
         isOpen={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
-        path={`/lesson/${currentLesson.id}`}
+        path={getLessonSharePath(currentLesson)}
         title={currentLesson.title}
         subtitle={currentSubject.title}
         onCopied={showToast}

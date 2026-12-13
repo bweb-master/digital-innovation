@@ -1,32 +1,32 @@
 import React, { useState, useMemo } from 'react';
-import { Semester, PDFDocument } from '../types';
-import { copyShareLinkToClipboard } from '../utils/shareLink';
-import { 
-  FileText, 
-  Search, 
-  Eye, 
-  BookOpen, 
-  Layers, 
-  ArrowLeft,
-  ArrowRight,
+import { Semester, PDFDocument, PlatformInfo } from '../types';
+import { getLessonSharePath } from '../utils/shareLink';
+import { PageBackgroundLayer } from '../utils/backgrounds';
+import { useAuth } from '../context/AuthContext';
+import { ShareModal } from './ShareModal';
+import {
+  FileText,
+  Search,
+  BookOpen,
   Building2,
   X,
   Share2,
-  Check,
-  UserCheck,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
-  Sparkles
+  Sparkles,
+  Bookmark,
+  BookmarkCheck
 } from 'lucide-react';
 
 interface DigitalLibraryProps {
   semesters: Semester[];
+  platformInfo?: PlatformInfo;
   onOpenPdf: (pdf: PDFDocument) => void;
 }
 
 interface PdfItemWithContext {
   pdf: PDFDocument;
+  lessonId: string;
   lessonTitle: string;
   subjectTitle: string;
   semesterCode: string;
@@ -37,13 +37,15 @@ const ITEMS_PER_PAGE = 21;
 
 export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
   semesters,
+  platformInfo,
   onOpenPdf
 }) => {
+  const { progress, toggleBookmarkPdf } = useAuth();
   const [search, setSearch] = useState('');
   const [selectedSemesterCode, setSelectedSemesterCode] = useState<string>('all');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [selectedDetail, setSelectedDetail] = useState<PdfItemWithContext | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [shareItem, setShareItem] = useState<PdfItemWithContext | null>(null);
 
   // Collect all PDFs with academic context
   const allPdfItems: PdfItemWithContext[] = useMemo(() => {
@@ -54,6 +56,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
           les.pdfs.forEach(pdf => {
             items.push({
               pdf,
+              lessonId: les.id,
               lessonTitle: les.title,
               subjectTitle: sub.title,
               semesterCode: sem.code,
@@ -71,7 +74,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
     return allPdfItems.filter(item => {
       const matchesSem = selectedSemesterCode === 'all' || item.semesterCode === selectedSemesterCode;
       const q = search.trim().toLowerCase();
-      const matchesSearch = !q || 
+      const matchesSearch = !q ||
         item.pdf.title.toLowerCase().includes(q) ||
         item.lessonTitle.toLowerCase().includes(q) ||
         item.subjectTitle.toLowerCase().includes(q) ||
@@ -96,26 +99,23 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
     window.scrollTo({ top: 200, behavior: 'smooth' });
   };
 
-  const handleCopyShare = async (e: React.MouseEvent, item: PdfItemWithContext) => {
+  const handleOpenShare = (e: React.MouseEvent, item: PdfItemWithContext) => {
     e.stopPropagation();
-    const ok = await copyShareLinkToClipboard(item.pdf.fileUrl);
-    if (ok) {
-      setCopiedId(item.pdf.id);
-      setTimeout(() => setCopiedId(null), 2500);
-    }
+    setShareItem(item);
   };
 
   return (
-    <div className="py-12 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-        
+    <div className="relative py-12 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors overflow-hidden">
+      <PageBackgroundLayer background={platformInfo?.pageBackgrounds?.library} />
+
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         {/* Header */}
         <div className="p-8 rounded-3xl bg-gradient-to-r from-[#0e1d35] via-slate-900 to-[#122442] border border-amber-500/30 text-white flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-xl relative overflow-hidden">
           <div className="absolute inset-0 bg-islamic-pattern opacity-25 pointer-events-none" />
           <div className="absolute top-0 right-1/4 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-          
+
           <div className="relative space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-semibold border border-amber-500/30">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-semibold border border-amber-500/30">
               <Building2 className="w-3.5 h-3.5 text-amber-400" />
               <span>المستودع الرقمي للوثائق والمراجع الأكاديمية</span>
             </div>
@@ -123,7 +123,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
               المكتبة الرقمية لماستر الشريعة والابتكار الرقمي
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              تصفح وحمل واقرأ مئات الوثائق، والبحوث الأكاديمية، وكتب الأصول، والمذكرات الرقمية المعتمدة بكلية الشريعة والقانون أيت ملول.
+              تصفح واقرأ مئات الوثائق، والبحوث الأكاديمية، وكتب الأصول، والمذكرات الرقمية المعتمدة بكلية الشريعة والقانون أيت ملول.
             </p>
           </div>
 
@@ -135,7 +135,6 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
 
         {/* Filter & Search Bar */}
         <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
-          
           {/* Semester Selector Buttons */}
           <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto">
             {[
@@ -152,8 +151,8 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                   setCurrentPage(1);
                 }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                  selectedSemesterCode === tab.code 
-                    ? 'bg-amber-500 text-slate-950 shadow-sm' 
+                  selectedSemesterCode === tab.code
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
@@ -182,18 +181,19 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
         <div className="flex items-center justify-between px-2 text-xs text-slate-500">
           <p>
             عرض <strong className="text-amber-600 dark:text-amber-400">{paginatedPdfs.length}</strong> من أصل{' '}
-            <strong className="text-slate-900 dark:text-white">{filteredPdfs.length}</strong> مرجعاً ووثيقة (21 بطاقة بالصفحة)
+            <strong className="text-slate-900 dark:text-white">{filteredPdfs.length}</strong> مرجعاً ووثيقة
           </p>
           <p className="font-mono">
             صفحة <strong className="text-amber-600 dark:text-amber-400">{currentPage}</strong> من {totalPages}
           </p>
         </div>
 
-        {/* PDF Grid: Zadi-style Academic Course & Reference Cards */}
+        {/* PDF Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {paginatedPdfs.map((item) => {
             const { pdf, lessonTitle, subjectTitle, semesterCode, semesterTitle } = item;
             const authorName = pdf.author || 'الطلبة الباحثون وأساتذة الماستر';
+            const isBookmarked = Boolean(progress?.bookmarkedPdfIds?.includes(pdf.id));
 
             return (
               <div
@@ -201,26 +201,35 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                 onClick={() => setSelectedDetail(item)}
                 className="rounded-2xl border border-stone-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm hover:border-amber-500/80 hover:shadow-xl transition-all duration-300 flex flex-col justify-between overflow-hidden group cursor-pointer card-hover-3d"
               >
-                {/* 1. Zadi Style Card Header / Cover Thumbnail */}
+                {/* Cover Thumbnail */}
                 <div className="relative h-44 overflow-hidden bg-gradient-to-br from-slate-900 via-slate-800 to-[#122442] flex flex-col justify-between p-3.5">
                   <div className="absolute inset-0 bg-islamic-pattern opacity-20 pointer-events-none" />
-                  
-                  {/* Top Badges */}
+
                   <div className="relative z-10 flex items-center justify-between gap-2">
-                    <span className="px-2.5 py-1 rounded-full bg-amber-500/90 text-slate-950 text-[10px] font-extrabold shadow-sm">
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/90 text-slate-950 text-[10px] font-extrabold shadow-sm">
                       {semesterCode} · {semesterTitle}
                     </span>
-                    <span className="px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md text-amber-300 text-[10px] font-semibold border border-white/10">
-                      الشريعة والابتكار الرقمي
-                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleBookmarkPdf(pdf.id);
+                      }}
+                      className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                        isBookmarked
+                          ? 'bg-amber-500 text-slate-950 border-amber-400'
+                          : 'bg-black/50 text-amber-300 border-white/15 hover:bg-black/70'
+                      }`}
+                      title={isBookmarked ? 'إزالة من المحفوظات' : 'حفظ للمراجعة لاحقاً'}
+                    >
+                      {isBookmarked ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+                    </button>
                   </div>
 
-                  {/* Center Watermark Icon */}
                   <div className="absolute inset-0 flex items-center justify-center opacity-15 group-hover:opacity-25 group-hover:scale-110 transition-all duration-300 pointer-events-none">
                     <BookOpen className="w-24 h-24 text-amber-400" />
                   </div>
 
-                  {/* Bottom Header Tag */}
                   <div className="relative z-10 flex items-center gap-2">
                     <span className="px-2 py-0.5 rounded-md bg-white/20 backdrop-blur-md text-white text-[10px] font-medium truncate max-w-[200px]">
                       {subjectTitle}
@@ -228,10 +237,9 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                   </div>
                 </div>
 
-                {/* 2. Zadi Style Card Body */}
+                {/* Card Body */}
                 <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between space-y-4">
                   <div className="space-y-2.5">
-                    {/* Course & Lesson Category */}
                     <div className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-400 font-bold truncate">
                       <span>المقرر:</span>
                       <span className="truncate">{subjectTitle}</span>
@@ -239,12 +247,10 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                       <span className="text-slate-500 font-normal truncate">{lessonTitle}</span>
                     </div>
 
-                    {/* Document Title (Prominent, High Legibility) */}
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors leading-snug line-clamp-2">
                       {pdf.title}
                     </h3>
 
-                    {/* Instructor / Researcher Silhouette Avatar */}
                     <div className="flex items-center gap-2.5 pt-1">
                       <div className="w-8 h-8 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 flex items-center justify-center font-bold text-xs shrink-0">
                         {authorName.charAt(0)}
@@ -260,7 +266,6 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                     </div>
                   </div>
 
-                  {/* Metadata Chips Ribbon */}
                   <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-stone-100 dark:border-slate-800">
                     <span className="flex items-center gap-1">
                       <FileText className="w-3.5 h-3.5 text-emerald-600" />
@@ -272,7 +277,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                   </div>
                 </div>
 
-                {/* 3. Zadi Action Strip (NO PDF DOWNLOAD BUTTON - Only Reading & Share) */}
+                {/* Card Actions (Read + Share via Modern Modal) */}
                 <div className="p-3.5 pt-0 bg-white dark:bg-slate-900 flex items-center gap-2">
                   <button
                     type="button"
@@ -288,15 +293,11 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
 
                   <button
                     type="button"
-                    onClick={(e) => handleCopyShare(e, item)}
+                    onClick={(e) => handleOpenShare(e, item)}
                     className="p-2.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
-                    title="نسخ رابط المرجع"
+                    title="مشاركة المرجع والدرس"
                   >
-                    {copiedId === pdf.id ? (
-                      <Check className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <Share2 className="w-4 h-4" />
-                    )}
+                    <Share2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
@@ -313,7 +314,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
           </div>
         )}
 
-        {/* PAGINATION CONTROLLER (21 بطاقة بالصفحة مع أزرار التنقل) */}
+        {/* PAGINATION CONTROLLER */}
         {totalPages > 1 && (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-6 border-t border-slate-200 dark:border-slate-800">
             <button
@@ -325,7 +326,6 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
               <span>الصفحة السابقة</span>
             </button>
 
-            {/* Numeric Page Buttons */}
             <div className="flex items-center gap-1.5 overflow-x-auto">
               {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => {
                 const isActive = page === currentPage;
@@ -355,18 +355,15 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
             </button>
           </div>
         )}
-
       </div>
 
-      {/* ZADI-STYLE COURSE & DOCUMENT DETAILS MODAL */}
+      {/* DOCUMENT DETAILS MODAL */}
       {selectedDetail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
           <div className="w-full max-w-xl bg-white dark:bg-slate-900 rounded-3xl border border-amber-500/40 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[92vh]">
-            
-            {/* Zadi Modal Header Banner */}
             <div className="relative p-6 bg-gradient-to-r from-slate-950 via-slate-900 to-[#122442] text-white border-b border-amber-500/20 overflow-hidden">
               <div className="absolute inset-0 bg-islamic-pattern opacity-15 pointer-events-none" />
-              
+
               <div className="relative z-10 flex items-start justify-between gap-4">
                 <div className="space-y-2">
                   <div className="flex items-center gap-2 text-[11px] text-amber-400 font-bold">
@@ -389,7 +386,6 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                 </button>
               </div>
 
-              {/* Instructor Pill in Header */}
               <div className="relative z-10 flex items-center gap-2.5 mt-4 pt-3 border-t border-white/10">
                 <div className="w-7 h-7 rounded-full bg-amber-500 text-slate-950 font-bold text-xs flex items-center justify-center">
                   {(selectedDetail.pdf.author || 'م').charAt(0)}
@@ -401,9 +397,7 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
               </div>
             </div>
 
-            {/* Modal Body */}
             <div className="p-6 space-y-5 overflow-y-auto flex-1">
-              {/* Context Summary Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
                 <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700">
                   <span className="text-[10px] text-slate-500 block mb-0.5">المقرر الدراسي:</span>
@@ -419,36 +413,38 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                 </div>
               </div>
 
-              {/* Syllabus / Academic Description */}
               <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 <h4 className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-amber-500" />
                   <span>تأصيل ومحاور المرجع الأكاديمي</span>
                 </h4>
                 <p className="p-3.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-800/40 text-slate-700 dark:text-slate-300">
-                  مرجع بحثي معتمد ومذكرة بيداغوجية تخصصية تخدم طلبة ماستر الشريعة والابتكار الرقمي، تجمع بين التأصيل الفقهي والتقني وتتضمن المصادر المعتمدة والمراجع المقررة.
+                  مرجع بحثي معتمد ومذكرة بيداغوجية تخصصية تخدم طلبة ماستر الشريعة والابتكار الرقمي، تجمع بين التأصيل الفقهي والتقني.
                 </p>
               </div>
             </div>
 
-            {/* Modal Actions (NO DOWNLOAD BUTTON) */}
-            <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-stone-50/80 dark:bg-slate-900 flex items-center justify-between gap-3">
+            <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-stone-50/80 dark:bg-slate-900 flex items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={async (e) => handleCopyShare(e, selectedDetail)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-stone-100 transition-colors cursor-pointer"
+                onClick={() => toggleBookmarkPdf(selectedDetail.pdf.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                  progress?.bookmarkedPdfIds?.includes(selectedDetail.pdf.id)
+                    ? 'border-amber-500 bg-amber-500 text-slate-950'
+                    : 'border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
               >
-                {copiedId === selectedDetail.pdf.id ? (
-                  <>
-                    <Check className="w-4 h-4 text-emerald-600" />
-                    <span>تم النسخ!</span>
-                  </>
-                ) : (
-                  <>
-                    <Share2 className="w-4 h-4" />
-                    <span>مشاركة الرابط</span>
-                  </>
-                )}
+                <Bookmark className="w-4 h-4" />
+                <span>{progress?.bookmarkedPdfIds?.includes(selectedDetail.pdf.id) ? 'محفوظة' : 'حفظ'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShareItem(selectedDetail)}
+                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-stone-100 transition-colors cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>مشاركة</span>
               </button>
 
               <button
@@ -458,17 +454,25 @@ export const DigitalLibrary: React.FC<DigitalLibraryProps> = ({
                   setSelectedDetail(null);
                   onOpenPdf(target);
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-extrabold text-xs shadow-md shadow-amber-500/20 transition-all cursor-pointer"
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-extrabold text-xs shadow-md shadow-amber-500/20 transition-all cursor-pointer"
               >
                 <BookOpen className="w-4 h-4 text-slate-950" />
-                <span>بدء تصفح وقراءة المرجع كاملاً</span>
+                <span>قراءة المرجع</span>
               </button>
             </div>
-
           </div>
         </div>
       )}
 
+      {shareItem && (
+        <ShareModal
+          isOpen={Boolean(shareItem)}
+          onClose={() => setShareItem(null)}
+          title={shareItem.pdf.title}
+          subtitle={`${shareItem.subjectTitle} · ${shareItem.lessonTitle}`}
+          path={getLessonSharePath({ id: shareItem.lessonId, title: shareItem.lessonTitle })}
+        />
+      )}
     </div>
   );
 };

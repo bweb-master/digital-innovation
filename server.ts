@@ -976,11 +976,21 @@ app.get('/api/progress/:userId', (req: Request, res: Response) => {
     completedLessonIds: [],
     visitedLessonIds: [],
     quizScores: {},
+    bestQuizScores: {},
+    bookmarkedLessonIds: [],
+    bookmarkedPdfIds: [],
+    lessonNotes: {},
+    audioPositions: {},
+    videoPositions: {},
+    pdfPositions: {},
     downloadedPdfs: [],
     updatedAt: new Date().toISOString()
   };
   if (!Array.isArray(progress.visitedLessonIds)) {
     progress.visitedLessonIds = [...progress.completedLessonIds];
+  }
+  if (!progress.bestQuizScores) {
+    progress.bestQuizScores = { ...(progress.quizScores || {}) };
   }
   res.json({ progress });
 });
@@ -999,6 +1009,7 @@ app.post('/api/progress/toggle-lesson', (req: Request, res: Response) => {
       completedLessonIds: [],
       visitedLessonIds: [],
       quizScores: {},
+      bestQuizScores: {},
       downloadedPdfs: [],
       updatedAt: new Date().toISOString()
     };
@@ -1037,6 +1048,7 @@ app.post('/api/progress/quiz-result', (req: Request, res: Response) => {
       completedLessonIds: [],
       visitedLessonIds: [],
       quizScores: {},
+      bestQuizScores: {},
       downloadedPdfs: [],
       updatedAt: new Date().toISOString()
     };
@@ -1044,7 +1056,9 @@ app.post('/api/progress/quiz-result', (req: Request, res: Response) => {
 
   const p = studentProgress[userId];
   if (!Array.isArray(p.visitedLessonIds)) p.visitedLessonIds = [...p.completedLessonIds];
+  if (!p.bestQuizScores) p.bestQuizScores = { ...(p.quizScores || {}) };
   p.quizScores[lessonId] = score;
+  p.bestQuizScores[lessonId] = Math.max(p.bestQuizScores[lessonId] || 0, score);
   if (score >= 60 && !p.completedLessonIds.includes(lessonId)) {
     p.completedLessonIds.push(lessonId);
   }
@@ -1061,8 +1075,30 @@ app.post('/api/progress/track', (req: Request, res: Response) => {
   const auth = authenticateReq(req);
   if (!auth) return res.status(401).json({ error: 'يرجى تسجيل الدخول' });
 
-  const { lessonId, subjectId, pdfId } = req.body || {};
-  if (!lessonId && !pdfId) return res.status(400).json({ error: 'المعلومات غير مكتملة' });
+  const {
+    lessonId,
+    subjectId,
+    pdfId,
+    bookmarkLessonId,
+    bookmarkPdfId,
+    noteLessonId,
+    noteText,
+    audioPosition,
+    videoPosition,
+    pdfPosition
+  } = req.body || {};
+  if (
+    !lessonId &&
+    !pdfId &&
+    !bookmarkLessonId &&
+    !bookmarkPdfId &&
+    !noteLessonId &&
+    !audioPosition &&
+    !videoPosition &&
+    !pdfPosition
+  ) {
+    return res.status(400).json({ error: 'المعلومات غير مكتملة' });
+  }
 
   const userId = auth.user.id;
   if (!studentProgress[userId]) {
@@ -1071,6 +1107,7 @@ app.post('/api/progress/track', (req: Request, res: Response) => {
       completedLessonIds: [],
       visitedLessonIds: [],
       quizScores: {},
+      bestQuizScores: {},
       downloadedPdfs: [],
       updatedAt: new Date().toISOString()
     };
@@ -1088,6 +1125,47 @@ app.post('/api/progress/track', (req: Request, res: Response) => {
   if (pdfId && !p.downloadedPdfs.includes(pdfId)) {
     p.downloadedPdfs.push(pdfId);
   }
+
+  if (bookmarkLessonId) {
+    const list = Array.isArray(p.bookmarkedLessonIds) ? p.bookmarkedLessonIds : [];
+    p.bookmarkedLessonIds = list.includes(bookmarkLessonId)
+      ? list.filter(id => id !== bookmarkLessonId)
+      : [bookmarkLessonId, ...list];
+  }
+  if (bookmarkPdfId) {
+    const list = Array.isArray(p.bookmarkedPdfIds) ? p.bookmarkedPdfIds : [];
+    p.bookmarkedPdfIds = list.includes(bookmarkPdfId)
+      ? list.filter(id => id !== bookmarkPdfId)
+      : [bookmarkPdfId, ...list];
+  }
+  if (noteLessonId) {
+    if (!p.lessonNotes) p.lessonNotes = {};
+    const cleaned = String(noteText || '').trim();
+    if (cleaned) {
+      p.lessonNotes[noteLessonId] = { text: cleaned, updatedAt: new Date().toISOString() };
+    } else {
+      delete p.lessonNotes[noteLessonId];
+    }
+  }
+  if (audioPosition && audioPosition.id && typeof audioPosition.seconds === 'number') {
+    if (!p.audioPositions) p.audioPositions = {};
+    p.audioPositions[audioPosition.id] = Math.max(0, Math.floor(audioPosition.seconds));
+  }
+  if (videoPosition && videoPosition.id && typeof videoPosition.seconds === 'number') {
+    if (!p.videoPositions) p.videoPositions = {};
+    p.videoPositions[videoPosition.id] = Math.max(0, Math.floor(videoPosition.seconds));
+  }
+  if (pdfPosition && pdfPosition.id) {
+    if (!p.pdfPositions) p.pdfPositions = {};
+    const prevPos = p.pdfPositions[pdfPosition.id] || { updatedAt: new Date().toISOString() };
+    p.pdfPositions[pdfPosition.id] = {
+      ...prevPos,
+      ...(pdfPosition.pageNote !== undefined ? { pageNote: String(pdfPosition.pageNote) } : {}),
+      ...(typeof pdfPosition.zoom === 'number' ? { zoom: pdfPosition.zoom } : {}),
+      updatedAt: new Date().toISOString()
+    };
+  }
+
   p.updatedAt = new Date().toISOString();
   savePersistedData();
 
@@ -1163,6 +1241,11 @@ app.get('/api/download-deployment-package', async (_req: Request, res: Response)
     if (fs.existsSync(publicMediaDir)) {
       fs.cpSync(publicMediaDir, distMediaDir, { recursive: true });
     }
+    // Keep platform-guide.docx strictly in local preview only, not in uploaded/deployed builds
+    try {
+      const distGuide = path.join(distPath, 'platform-guide.docx');
+      if (fs.existsSync(distGuide)) fs.unlinkSync(distGuide);
+    } catch {}
 
     // Export public curriculum/info only (do NOT leak private user records into static dist/)
     const dataDir = path.join(distPath, 'data');

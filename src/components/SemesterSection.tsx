@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Semester, Subject } from '../types';
+import { Semester, Subject, PlatformInfo } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { ShareModal } from './ShareModal';
 import { resolveImageUrl, getGoogleDriveImageFallbackUrl } from '../utils/mediaUrl';
 import { getCleanSemesterPath } from '../utils/shareLink';
+import { PageBackgroundLayer } from '../utils/backgrounds';
 import { 
   BookOpen, 
   FileText, 
@@ -24,6 +25,7 @@ import {
 
 interface SemesterSectionProps {
   semesters: Semester[];
+  platformInfo?: PlatformInfo;
   onSelectSubject: (subject: Subject) => void;
   activeSemesterId?: string;
   onSelectSemesterTab?: (id: string) => void;
@@ -32,6 +34,7 @@ interface SemesterSectionProps {
 
 export const SemesterSection: React.FC<SemesterSectionProps> = ({
   semesters,
+  platformInfo,
   onSelectSubject,
   activeSemesterId: controlledActiveId,
   onSelectSemesterTab,
@@ -67,8 +70,9 @@ export const SemesterSection: React.FC<SemesterSectionProps> = ({
   };
 
   return (
-    <section id="semesters-section" className="py-16 bg-slate-50 dark:bg-slate-950 transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+    <section id="semesters-section" className="relative py-16 bg-slate-50 dark:bg-slate-950 transition-colors overflow-hidden">
+      <PageBackgroundLayer background={platformInfo?.pageBackgrounds?.semesters} />
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
         
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto space-y-3">

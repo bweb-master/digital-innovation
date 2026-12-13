@@ -5,6 +5,7 @@
     --app-font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --app-line-height: 1.6;
     --app-bg-color: #faf8f5;
+    --app-paragraph-spacing: 1.15rem;
   }
 
   html {
@@ -21,6 +22,16 @@
     font-family: var(--app-font-family);
     line-height: var(--app-line-height);
     background-color: var(--app-bg-color);
+  }
+
+  html[data-justify-text="true"] .sharia-prose {
+    text-align: justify;
+    text-justify: inter-word;
+  }
+
+  .sharia-prose p + p,
+  .sharia-prose > div + div {
+    margin-top: var(--app-paragraph-spacing, 1.15rem);
   }
 
   /* Ensure hand cursor appears over all clickable buttons, links, selects, and controls */
@@ -137,3 +148,25 @@
   animation: heroKenBurns 18s ease-in-out infinite alternate;
   will-change: transform;
 }
+
+/* Clean Print Mode for Certificates and Personal Academic Notes */
+@media print {
+  header,
+  footer,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .print-only-card {
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+    page-break-inside: avoid;
+  }
+}
+

@@ -136,3 +136,31 @@ export function hasValidResearcherName(researcher?: string): boolean {
   const clean = (researcher || '').trim();
   return Boolean(clean && clean !== 'الطالب(ة) الباحث(ة)');
 }
+
+/**
+ * Generates the canonical share path for a lesson based on its clean title slug
+ * so shared lesson links display the lesson name cleanly instead of raw numeric IDs.
+ */
+export function getLessonSharePath(lesson: { id: string; title: string }): string {
+  const titleSlug = sanitizeCustomSlug(lesson.title);
+  const target = titleSlug || sanitizeCustomSlug(lesson.id) || lesson.id;
+  return `/lesson/${target}`;
+}
+
+/**
+ * Builds an academic citation string appended to copied quotes and research excerpts.
+ */
+export function buildAcademicCitation(params: {
+  excerpt: string;
+  lessonTitle: string;
+  subjectTitle: string;
+  professor: string;
+  professorTitle?: string;
+  lessonId: string;
+}): string {
+  const path = getLessonSharePath({ id: params.lessonId, title: params.lessonTitle });
+  const link = getEncodedShareUrl(path);
+  const profLabel = getProfessorCreditLabel(params.professor, params.professorTitle).replace(/:$/, '');
+  return `${params.excerpt.trim()}\n\n— (${params.lessonTitle} – ${params.subjectTitle} – ${profLabel} ${params.professor} – ${link})`;
+}
+

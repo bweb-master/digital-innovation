@@ -9,6 +9,9 @@ import {
   Check,
   SlidersHorizontal,
   Save,
+  BookOpenCheck,
+  Gauge,
+  AlignJustify,
 } from 'lucide-react';
 import { usePlatformSettings } from '../context/PlatformSettingsContext';
 import {
@@ -325,7 +328,7 @@ export const PlatformSettingsCards: React.FC<PlatformSettingsCardsProps> = ({
           </div>
         </div>
 
-        {/* Card 3: Sound Control Card */}
+        {/* Card 3: Media & Interaction Settings (Audio Speed + Sound Control) */}
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
           <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
             <div className="flex items-center gap-2.5">
@@ -338,10 +341,10 @@ export const PlatformSettingsCards: React.FC<PlatformSettingsCardsProps> = ({
               </div>
               <div>
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  بطاقة صوت النقر والتصفح
+                  بطاقة إعدادات الوسائط والتفاعل
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  مؤثرات صوتية مدمجة تعمل دون إنترنت
+                  سرعة تشغيل الصوتيات الافتراضية والمؤثرات التفاعلية
                 </p>
               </div>
             </div>
@@ -354,8 +357,43 @@ export const PlatformSettingsCards: React.FC<PlatformSettingsCardsProps> = ({
             </button>
           </div>
 
+          {/* Default Audio Playback Speed */}
+          <div className="p-3.5 rounded-xl border border-amber-500/25 bg-amber-50/40 dark:bg-amber-950/20 space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                <Gauge className="w-4 h-4 text-amber-500" />
+                <span>سرعة التشغيل الافتراضية للصوتيات</span>
+              </label>
+              <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300" dir="ltr">
+                {settings.defaultAudioSpeed || 1}x
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              تُحفظ تلقائياً في تفضيلات الزائر والطالب وتُطبَّق عند فتح المحاضرات الصوتية.
+            </p>
+            <div className="grid grid-cols-3 gap-2 pt-1" dir="ltr">
+              {([1, 1.25, 1.5] as const).map(spd => {
+                const active = (settings.defaultAudioSpeed || 1) === spd;
+                return (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => updateSettings({ defaultAudioSpeed: spd })}
+                    className={`py-2 rounded-xl text-xs font-mono font-bold border transition-all cursor-pointer ${
+                      active
+                        ? 'border-amber-500 bg-amber-500 text-slate-950 shadow-xs'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-amber-400'
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Toggles */}
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <label className="flex items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
               <div>
                 <p className="text-xs font-bold text-slate-800 dark:text-slate-200">صوت النقر على الأزرار</p>
@@ -519,6 +557,99 @@ export const PlatformSettingsCards: React.FC<PlatformSettingsCardsProps> = ({
                 className="w-4 h-4 accent-amber-500 cursor-pointer"
               />
             </label>
+          </div>
+        </div>
+
+        {/* Card 5: Sharia Text Formatting Card */}
+        <div className="lg:col-span-2 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                <BookOpenCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  بطاقة تنسيق النصوص الشرعية
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  ضبط محاذاة البحوث الشرعية، إبراز الآيات والأحاديث والقواعد الفقهية، وتباعد الفقرات
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+              <AlignJustify className="w-3.5 h-3.5" />
+              <span>مطبق على كافة الدروس والمحاور</span>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  المحاذاة الكاملة للفقرات (Justify)
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  ضبط حواف الأسطر يميناً ويساراً في البحوث والمحاور النصية لتبدو كالمطبوعات الأكاديمية.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.justifyText !== false}
+                onChange={e => updateSettings({ justifyText: e.target.checked })}
+                className="w-4 h-4 accent-amber-500 cursor-pointer mt-1 shrink-0"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  إبراز النصوص الشرعية والقواعد الفقهية
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  تمييز الآيات القرآنية والأحاديث النبوية والقواعد الفقهية بإطار ولون خاص عن الشرح التحليلي والتقني.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.highlightShariaTexts !== false}
+                onChange={e => updateSettings({ highlightShariaTexts: e.target.checked })}
+                className="w-4 h-4 accent-amber-500 cursor-pointer mt-1 shrink-0"
+              />
+            </label>
+
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+              <div>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">تباعد الفقرات</p>
+                <p className="text-[11px] text-slate-500">الفراغ الفاصل بين الفقرات (مستقل عن تباعد الأسطر)</p>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'compact', label: 'متقارب' },
+                  { id: 'balanced', label: 'متوسط' },
+                  { id: 'wide', label: 'موسع' },
+                ].map(ps => {
+                  const active = (settings.paragraphSpacing || 'balanced') === ps.id;
+                  return (
+                    <button
+                      key={ps.id}
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          paragraphSpacing: ps.id as 'compact' | 'balanced' | 'wide',
+                        })
+                      }
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                        active
+                          ? 'border-amber-500 bg-amber-500 text-slate-950'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-amber-400'
+                      }`}
+                    >
+                      {ps.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       </div>

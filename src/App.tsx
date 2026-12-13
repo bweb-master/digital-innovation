@@ -25,8 +25,11 @@ import { IslamicTechThumbnail } from './components/IslamicTechThumbnail';
 import { MobileSinglePageView } from './components/MobileSinglePageView';
 import { HeroImageModal } from './components/HeroImageModal';
 import { UserSettingsModal } from './components/UserSettingsModal';
+import { PageBackgroundLayer } from './utils/backgrounds';
 import {
   getCleanSemesterPath,
+  getLessonSharePath,
+  sanitizeCustomSlug,
   safeDecodeUri,
   safeDecodeUriComponent,
   hasValidResearcherName
@@ -334,7 +337,7 @@ const MainApp: React.FC = () => {
       previousLessonId !== stampedLesson.id &&
       typeof window !== 'undefined'
     ) {
-      window.history.replaceState(null, '', encodeURI(`/lesson/${stampedLesson.id}`));
+      window.history.replaceState(null, '', encodeURI(getLessonSharePath(stampedLesson)));
     }
   };
 
@@ -449,7 +452,7 @@ const MainApp: React.FC = () => {
       recordLessonVisited(lesson.id, finalSub.id);
     }
     setCurrentView('lesson');
-    updateBrowserUrl(`/lesson/${lesson.id}`);
+    updateBrowserUrl(getLessonSharePath(lesson));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -482,18 +485,21 @@ const MainApp: React.FC = () => {
       return;
     }
 
-    // 2. Lesson route: /lesson/:id
+    // 2. Lesson route: /lesson/:idOrName
     if (pathname.startsWith('/lesson/')) {
       const lessonParam = safeDecodeUriComponent(decodedPathname.slice('/lesson/'.length))
         .trim()
         .replace(/\/+$/, '');
       const lowerParam = lessonParam.toLowerCase();
+      const sanitizedParam = sanitizeCustomSlug(lessonParam).toLowerCase();
       for (const sem of currentSemesters) {
         for (const sub of sem.subjects) {
           const les = sub.lessons.find(
             l =>
               l.id.toLowerCase() === lowerParam ||
-              l.title.trim().toLowerCase() === lowerParam
+              l.title.trim().toLowerCase() === lowerParam ||
+              sanitizeCustomSlug(l.title).toLowerCase() === lowerParam ||
+              (sanitizedParam && sanitizeCustomSlug(l.title).toLowerCase() === sanitizedParam)
           );
           if (les) {
             setSelectedSubject(sub);
@@ -644,9 +650,16 @@ const MainApp: React.FC = () => {
         selectedLessonId={selectedLesson?.id}
       />
       <div
-        className="min-h-screen flex flex-col text-slate-900 transition-colors"
+        className="relative min-h-screen flex flex-col text-slate-900 transition-colors"
         style={{ backgroundColor: 'var(--app-bg-color, #faf8f5)' }}
       >
+        <PageBackgroundLayer
+          background={
+            currentView === 'lesson'
+              ? platformInfo.pageBackgrounds?.lessons
+              : platformInfo.pageBackgrounds?.platform
+          }
+        />
         
         {/* Top Bar Contract Navigation (hidden on mobile during fullscreen lesson view) */}
         <div className={currentView === 'lesson' ? 'hidden md:block' : 'block'}>
@@ -668,7 +681,7 @@ const MainApp: React.FC = () => {
         </div>
 
         {/* Main View In-Page Router */}
-        <main className="flex-1">
+        <main className="relative z-10 flex-1">
           {/* 1. HOME VIEW */}
           {currentView === 'home' && (
             <>
@@ -836,6 +849,7 @@ const MainApp: React.FC = () => {
             {/* Comprehensive Semesters Section (opens full page on subject click) */}
             <SemesterSection
               semesters={visibleSemesters}
+              platformInfo={platformInfo}
               onSelectSubject={handleOpenSubject}
               activeSemesterId={selectedSemesterId}
               onSelectSemesterTab={handleSelectSemester}
@@ -887,6 +901,7 @@ const MainApp: React.FC = () => {
             <div className="hidden md:block">
               <SemesterSection
                 semesters={visibleSemesters}
+                platformInfo={platformInfo}
                 onSelectSubject={handleOpenSubject}
                 activeSemesterId={selectedSemesterId}
                 onSelectSemesterTab={handleSelectSemester}
@@ -965,6 +980,7 @@ const MainApp: React.FC = () => {
         {currentView === 'library' && (
           <DigitalLibrary
             semesters={visibleSemesters}
+            platformInfo={platformInfo}
             onOpenPdf={handleOpenPdf}
           />
         )}
@@ -974,6 +990,7 @@ const MainApp: React.FC = () => {
           <StudentDashboard
             semesters={visibleSemesters}
             onSelectLesson={(lesson, subject) => handleOpenLesson(lesson, subject)}
+            onOpenPdf={handleOpenPdf}
             onExploreSemesters={() => {
               setCurrentView('semesters');
               window.scrollTo({ top: 0, behavior: 'smooth' });

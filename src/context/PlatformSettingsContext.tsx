@@ -18,6 +18,10 @@ export const DEFAULT_PLATFORM_UI_SETTINGS: PlatformUiSettings = {
   showIslamicPattern: true,
   animationsEnabled: true,
   smoothScroll: true,
+  justifyText: true,
+  highlightShariaTexts: true,
+  paragraphSpacing: 'balanced',
+  defaultAudioSpeed: 1,
 };
 
 const FONT_STACKS: Record<PlatformFontFamily, string> = {
@@ -102,14 +106,23 @@ export const PlatformSettingsProvider: React.FC<PlatformSettingsProviderProps> =
     const root = document.documentElement;
     const clampedSize = Math.min(22, Math.max(13, Number(settings.fontSizePx) || 16.5));
     const clampedLine = Math.min(2.2, Math.max(1.4, Number(settings.lineHeight) || 1.65));
+    const pSpacingMap: Record<string, string> = {
+      compact: '0.7rem',
+      balanced: '1.15rem',
+      wide: '1.8rem',
+    };
+    const pSpacing = pSpacingMap[settings.paragraphSpacing || 'balanced'] || '1.15rem';
 
     root.style.fontSize = `${clampedSize}px`;
     root.style.setProperty('--app-font-family', FONT_STACKS[settings.fontFamily] || FONT_STACKS.Cairo);
     root.style.setProperty('--app-line-height', String(clampedLine));
+    root.style.setProperty('--app-paragraph-spacing', pSpacing);
     root.style.setProperty('--app-bg-color', READING_THEME_BG[settings.readingTheme] || '#faf8f5');
     root.setAttribute('data-smooth-scroll', settings.smoothScroll ? 'true' : 'false');
     root.setAttribute('data-animations', settings.animationsEnabled ? 'true' : 'false');
     root.setAttribute('data-pattern', settings.showIslamicPattern ? 'true' : 'false');
+    root.setAttribute('data-justify-text', settings.justifyText !== false ? 'true' : 'false');
+    root.setAttribute('data-highlight-sharia', settings.highlightShariaTexts !== false ? 'true' : 'false');
 
     try {
       localStorage.setItem(storageKey, JSON.stringify(settings));

@@ -2,12 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { Semester, Subject, Lesson, PDFDocument, VideoItem } from '../types';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { AudioPlayerSection } from './AudioPlayerSection';
+import { useAuth } from '../context/AuthContext';
+import { ShariaFormattedText } from './ShariaFormattedText';
 import { resolveImageUrl } from '../utils/mediaUrl';
-import { getProfessorCreditLabel, hasValidResearcherName } from '../utils/shareLink';
+import { getProfessorCreditLabel, hasValidResearcherName, buildAcademicCitation } from '../utils/shareLink';
 import confetti from 'canvas-confetti';
 import { 
   FileText, 
   Video, 
+  Headphones,
   UserCheck, 
   CheckCircle2, 
   Share2, 
@@ -18,7 +21,14 @@ import {
   ChevronRight,
   ChevronLeft,
   Menu,
-  X
+  X,
+  Bookmark,
+  BookmarkCheck,
+  Copy,
+  StickyNote,
+  Check,
+  HelpCircle,
+  Compass
 } from 'lucide-react';
 
 interface MobileCurriculumViewProps {
@@ -56,10 +66,12 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
   focusedLessonId,
   setFocusedLessonId
 }) => {
+  const { toggleBookmarkLesson, toggleBookmarkPdf, saveLessonNote } = useAuth();
   const [activeLessonTabs, setActiveLessonTabs] = useState<Record<string, 'text' | 'audio' | 'video' | 'pdf' | 'quiz'>>({});
   const [quizAnswers, setQuizAnswers] = useState<Record<string, Record<string, number>>>({});
   const [quizSubmittedMap, setQuizSubmittedMap] = useState<Record<string, boolean>>({});
   const [showMobileLessonMenu, setShowMobileLessonMenu] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
 
   const focusedSubject = focusedSubjectId 
     ? currentSemester.subjects.find(s => s.id === focusedSubjectId) || null 
@@ -73,6 +85,9 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
     setShowMobileLessonMenu(false);
     if (focusedLesson?.id && focusedSubject?.id && onLessonVisit) {
       onLessonVisit(focusedLesson.id, focusedSubject.id);
+    }
+    if (focusedLesson?.id) {
+      setNoteDraft(progress?.lessonNotes?.[focusedLesson.id]?.text || '');
     }
   }, [focusedLesson?.id, focusedSubject?.id, onLessonVisit]);
 
@@ -149,18 +164,178 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
 
           {/* Active Lesson Content */}
           <div className="space-y-4">
-            {/* TAB 1: TEXT SUMMARY */}
-            {currentTab === 'text' && (
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200/60 text-xs text-slate-700 leading-relaxed space-y-2">
-                  <h4 className="font-bold text-amber-900 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                    <span>تأصيل ومحاور المحاضرة</span>
-                  </h4>
-                  <p>{focusedLesson.summary || 'ملخص شامل يجمع بين الأحكام الشرعية والتطبيقات الرقمية المعاصرة.'}</p>
+            {/* TAB 1: TEXT SUMMARY & SECTIONS */}
+            {currentTab === 'text' && (() => {
+              const isLessonBookmarked = Boolean(progress?.bookmarkedLessonIds?.includes(focusedLesson.id));
+              const copyCitation = async (excerpt: string) => {
+                const payload = buildAcademicCitation({
+                  excerpt,
+                  lessonTitle: focusedLesson.title,
+                  subjectTitle: focusedSubject.title,
+                  professor: focusedSubject.professor,
+                  professorTitle: focusedSubject.professorTitle,
+                  lessonId: focusedLesson.id
+                });
+                try {
+                  await navigator.clipboard.writeText(payload);
+                  onNotify('تم نسخ النص مع التوثيق الأكاديمي بنجاح');
+                } catch {
+                  onNotify('تعذر النسخ التلقائي');
+                }
+              };
+
+              return (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await toggleBookmarkLesson(focusedLesson.id);
+                        onNotify(isLessonBookmarked ? 'تمت إزالة الدرس من المحفوظات' : 'تم حفظ الدرس في قائمة المراجعة');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                        isLessonBookmarked
+                          ? 'bg-amber-500 text-slate-950 border-amber-500'
+                          : 'bg-white border-stone-200 text-slate-700 hover:border-amber-400'
+                      }`}
+                    >
+                      {isLessonBookmarked ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+                      <span>{isLessonBookmarked ? 'محفوظ للمراجعة' : 'حفظ للمراجعة'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => copyCitation(focusedLesson.summary || focusedLesson.title)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-stone-200 text-slate-700 hover:border-amber-400 text-[11px] font-bold cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-amber-600" />
+                      <span>نسخ التوثيق</span>
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200/60 space-y-2">
+                    <h4 className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      <span>تأصيل ومحاور المحاضرة</span>
+                    </h4>
+                    <ShariaFormattedText
+                      text={focusedLesson.summary || 'ملخص شامل يجمع بين الأحكام الشرعية والتطبيقات الرقمية المعاصرة.'}
+                      className="text-xs"
+                    />
+                  </div>
+
+                  {focusedLesson.sections && focusedLesson.sections.length > 0 && (
+                    <div className="space-y-3">
+                      {focusedLesson.sections.map((sec, sIdx) => (
+                        <div key={sec.id} className="p-3.5 rounded-xl bg-white border border-stone-200 space-y-2.5 shadow-2xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <h5 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                              <span className="w-5 h-5 rounded-md bg-amber-500/15 text-amber-800 font-mono text-[10px] flex items-center justify-center shrink-0">
+                                {sIdx + 1}
+                              </span>
+                              <span>{sec.title}</span>
+                            </h5>
+                            <button
+                              type="button"
+                              onClick={() => copyCitation(sec.body)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-100 hover:bg-amber-100 text-slate-700 text-[10px] font-bold shrink-0 cursor-pointer"
+                              title="نسخ هذا المحور مع التوثيق الأكاديمي"
+                            >
+                              <Copy className="w-3 h-3 text-amber-600" />
+                              <span>توثيق</span>
+                            </button>
+                          </div>
+                          <ShariaFormattedText text={sec.body} isQuote={sec.type === 'quote'} className="text-xs" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Personal Academic Notes on Lesson */}
+                  <div className="p-3.5 rounded-xl bg-white border border-stone-200 space-y-2.5 shadow-2xs">
+                    <div className="flex items-center justify-between">
+                      <h5 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <StickyNote className="w-3.5 h-3.5 text-amber-600" />
+                        <span>ملاحظاتي الأكاديمية على هذا الدرس</span>
+                      </h5>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={noteDraft}
+                      onChange={e => setNoteDraft(e.target.value)}
+                      placeholder="دوّن خلاصاتك وفوائدك من الدرس للرجوع إليها في لوحة الطالب قبل الامتحانات..."
+                      className="w-full p-2.5 rounded-xl bg-stone-50 border border-stone-200 text-xs text-slate-800 focus:outline-none focus:border-amber-500"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await saveLessonNote(focusedLesson.id, noteDraft);
+                          onNotify('تم حفظ ملاحظتك الأكاديمية في دفترك بنجاح');
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 text-amber-400 text-[11px] font-bold cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>حفظ الملاحظة</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Completion Status & Smart Next Step Card */}
+                  <div className={`p-3.5 rounded-xl border space-y-2.5 ${
+                    isCompleted
+                      ? 'bg-emerald-50/70 border-emerald-200'
+                      : 'bg-sky-50/60 border-sky-200'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        {isCompleted ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <Compass className="w-4 h-4 text-sky-600 shrink-0" />
+                        )}
+                        <span className="text-xs font-extrabold text-slate-900">
+                          {isCompleted ? 'أتممت دراسة هذا الدرس بنجاح' : 'أنهيت القراءة؟ انتقل للخطوة التالية'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {(focusedLesson.audios?.length || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setLessonTab(focusedLesson.id, 'audio')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Headphones className="w-3 h-3" />
+                          <span>المحاضرة الصوتية</span>
+                        </button>
+                      )}
+                      {(focusedLesson.quiz?.length || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setLessonTab(focusedLesson.id, 'quiz')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-600 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <HelpCircle className="w-3 h-3" />
+                          <span>اختبر فهمك</span>
+                        </button>
+                      )}
+                      {nextLesson && (
+                        <button
+                          type="button"
+                          onClick={() => setFocusedLessonId(nextLesson.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <span>الدرس التالي</span>
+                          <ChevronLeft className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* TAB 2: AUDIOS */}
             {currentTab === 'audio' && (
@@ -223,30 +398,50 @@ export const MobileCurriculumView: React.FC<MobileCurriculumViewProps> = ({
             {currentTab === 'pdf' && (
               <div className="space-y-2.5">
                 {focusedLesson.pdfs && focusedLesson.pdfs.length > 0 ? (
-                  focusedLesson.pdfs.map(pdf => (
-                    <div
-                      key={pdf.id}
-                      className="p-3.5 rounded-xl bg-white border border-stone-200 flex items-center justify-between gap-2.5 shadow-xs"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 shrink-0">
-                          <FileText className="w-4 h-4" />
+                  focusedLesson.pdfs.map(pdf => {
+                    const isPdfSaved = Boolean(progress?.bookmarkedPdfIds?.includes(pdf.id));
+                    return (
+                      <div
+                        key={pdf.id}
+                        className="p-3.5 rounded-xl bg-white border border-stone-200 flex items-center justify-between gap-2 shadow-xs"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 shrink-0">
+                            <FileText className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate">{pdf.title}</p>
+                            <p className="text-[10px] text-slate-500">{pdf.size || 'PDF'} {pdf.pageCount ? `· ${pdf.pageCount} صفحة` : ''}</p>
+                          </div>
                         </div>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 truncate">{pdf.title}</p>
-                          <p className="text-[10px] text-slate-500">{pdf.size || 'PDF'} {pdf.pageCount ? `· ${pdf.pageCount} صفحة` : ''}</p>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await toggleBookmarkPdf(pdf.id);
+                              onNotify(isPdfSaved ? 'تمت إزالة الوثيقة من المحفوظات' : 'تم حفظ الوثيقة للمراجعة لاحقاً');
+                            }}
+                            className={`p-2 rounded-xl border transition-colors cursor-pointer ${
+                              isPdfSaved
+                                ? 'bg-amber-500 text-slate-950 border-amber-500'
+                                : 'bg-stone-50 text-slate-600 border-stone-200 hover:border-amber-400'
+                            }`}
+                            title={isPdfSaved ? 'إزالة من المحفوظات' : 'حفظ للمراجعة'}
+                          >
+                            {isPdfSaved ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenPdf(pdf)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                            <span>قراءة المرجع</span>
+                          </button>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onOpenPdf(pdf)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-xs transition-colors cursor-pointer shrink-0"
-                      >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        <span>قراءة المرجع</span>
-                      </button>
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <p className="text-xs text-slate-500 text-center py-6">
                     لا توجد وثائق ومذكرات PDF مرفوعة لهذا الدرس.

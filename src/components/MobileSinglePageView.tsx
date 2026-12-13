@@ -8,7 +8,7 @@ import { AudioPlayerSection } from './AudioPlayerSection';
 import { MobileCurriculumView } from './MobileCurriculumView';
 import { ShareModal } from './ShareModal';
 import { resolveImageUrl } from '../utils/mediaUrl';
-import { getCleanSemesterPath } from '../utils/shareLink';
+import { getCleanSemesterPath, getLessonSharePath } from '../utils/shareLink';
 import confetti from 'canvas-confetti';
 import { 
   BookOpen, 
@@ -185,7 +185,7 @@ export const MobileSinglePageView: React.FC<MobileSinglePageViewProps> = ({
 
   const handleShareLesson = (e: React.MouseEvent, lesson: Lesson) => {
     e.stopPropagation();
-    setShareTarget({ path: `/lesson/${lesson.id}`, title: lesson.title, subtitle: focusedSubject?.title });
+    setShareTarget({ path: getLessonSharePath(lesson), title: lesson.title, subtitle: focusedSubject?.title });
   };
 
   const handleAnswerSelect = (lessonId: string, questionId: string, optionIdx: number) => {

@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Semester, Subject, Lesson, User, UserRole, AssistantPublishMode, PlatformInfo, StudentResearcher, AudioItem, PDFDocument, VideoItem, PlatformUiSettings, PlatformComponentVisibility } from '../types';
+import { Semester, Subject, Lesson, User, UserRole, AssistantPublishMode, PlatformInfo, StudentResearcher, AudioItem, PDFDocument, VideoItem, PlatformUiSettings, PlatformComponentVisibility, PlatformPageBackground, PlatformBackgrounds } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { SilhouetteAvatar } from './SilhouetteAvatar';
 import { IslamicTechThumbnail } from './IslamicTechThumbnail';
 import { MediaLinkField } from './MediaLinkField';
 import { PlatformSettingsCards } from './PlatformSettingsCards';
 import { resolveVideoEmbedUrl, resolveAudioSource, resolveImageUrl, getGoogleDriveImageFallbackUrl, normalizeMediaPath } from '../utils/mediaUrl';
+import { PLATFORM_BACKGROUND_PRESETS } from '../utils/backgrounds';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { isRootSupervisorEmail } from '../utils/passwordCrypto';
 import { slugifyLessonId, sanitizeCustomSlug, hasValidResearcherName } from '../utils/shareLink';
@@ -275,6 +276,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     showAiTutor: false,
     showFooterSocials: platformInfo.componentsVisibility?.showFooterSocials ?? true,
   });
+  const [pageBackgroundsField, setPageBackgroundsField] = useState<PlatformBackgrounds>(
+    platformInfo.pageBackgrounds || {}
+  );
+  const [activeBgTarget, setActiveBgTarget] = useState<keyof PlatformBackgrounds>('platform');
+  const [settingsCategory, setSettingsCategory] = useState<'all' | 'reading_media' | 'backgrounds' | 'branding_components'>('all');
   const [isSavingDefaults, setIsSavingDefaults] = useState(false);
   const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
 
@@ -310,6 +316,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showAiTutor: false,
       showFooterSocials: platformInfo.componentsVisibility?.showFooterSocials ?? true,
     });
+    setPageBackgroundsField(platformInfo.pageBackgrounds || {});
   }, [platformInfo]);
 
   // Student Researchers state
@@ -625,6 +632,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       officialWebsiteUrl: officialSiteField.trim() || undefined,
       footerCopyrightText: footerCopyrightField.trim() || undefined,
       componentsVisibility: visibilityField,
+      pageBackgrounds: pageBackgroundsField,
       supervisor: {
         ...platformInfo.supervisor,
         name: supervisorName,
@@ -2350,38 +2358,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* TAB 2.5: FULL PLATFORM CONTROL & CONTROL CARDS */}
         {activeTab === 'platform_settings' && canAccessPlatformSettingsTab && (
-          <div className="space-y-8 animate-in fade-in">
-            {/* Control Cards Section (Interactive Controls + Default UI Settings for Everyone) */}
-            <div className="p-6 sm:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
-                <div>
-                  <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                    <SlidersHorizontal className="w-5 h-5 text-amber-500" />
-                    <span>بطاقات التحكم في الخط والقراءة والمؤثرات الصوتية</span>
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    خصص نوع الخط، مقاسه، تباعد الأسطر، مؤثرات النقر والتصفح الصوتية، ومظهر المنصة؛ مع إمكانية اعتمادها كإعداد افتراضي للجميع
-                  </p>
-                </div>
+          <div className="space-y-6 animate-in fade-in">
+            {/* Role-Based Settings Category Navigation */}
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  تصنيف إعدادات المنصة حسب الدور والوظيفة
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  تنقّل مباشرة بين إعدادات النصوص الشرعية والوسائط، الخلفيات المخصصة، أو الهوية ومكونات العرض
+                </p>
               </div>
-
-              <PlatformSettingsCards
-                canSaveDefaults={true}
-                isSavingDefaults={isSavingDefaults}
-                onSaveGlobalDefaults={handleSaveGlobalUiDefaults}
-              />
+              <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl">
+                {[
+                  { id: 'all', label: 'عرض الكل' },
+                  { id: 'reading_media', label: 'تنسيق النصوص الشرعية والوسائط' },
+                  { id: 'backgrounds', label: 'خلفيات الفصول والصفحات' },
+                  { id: 'branding_components', label: 'الهوية والمكونات والروابط' },
+                ].map(cat => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSettingsCategory(cat.id as typeof settingsCategory)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      settingsCategory === cat.id
+                        ? 'bg-amber-500 text-slate-950 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Complete Platform Components Control Form */}
+            {/* Category 1: Sharia Typography, Reading & Media Interaction Cards */}
+            {(settingsCategory === 'all' || settingsCategory === 'reading_media') && (
+              <div className="p-6 sm:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                      <SlidersHorizontal className="w-5 h-5 text-amber-500" />
+                      <span>1. تنسيق النصوص الشرعية، الخطوط، والوسائط والتفاعل</span>
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      ضبط المحاذاة وإبراز الآيات والأحاديث والقواعد الفقهية، تباعد الفقرات، وسرعة تشغيل الصوتيات الافتراضية
+                    </p>
+                  </div>
+                </div>
+
+                <PlatformSettingsCards
+                  canSaveDefaults={true}
+                  isSavingDefaults={isSavingDefaults}
+                  onSaveGlobalDefaults={handleSaveGlobalUiDefaults}
+                />
+              </div>
+            )}
+
+            {/* Category 2 & 3: Backgrounds + Branding/Components Form */}
+            {(settingsCategory === 'all' || settingsCategory === 'backgrounds' || settingsCategory === 'branding_components') && (
             <form onSubmit={handleSavePlatformInfo} className="p-6 sm:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
                 <div>
                   <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
                     <LayoutTemplate className="w-5 h-5 text-amber-500" />
-                    <span>التحكم الكامل بمكونات المنصة والواجهة والهوية</span>
+                    <span>
+                      {settingsCategory === 'backgrounds'
+                        ? 'إدارة خلفيات الفصول وحول المنصة والصفحات'
+                        : 'إعدادات الهوية، الخلفيات، ومكونات العرض'}
+                    </span>
                   </h3>
                   <p className="text-xs text-slate-500">
-                    تعديل أسماء المنصة والكلية والجامعة، نصوص الواجهة، الروابط والصور، وإظهار/إخفاء مكونات المنصة الرئيسية
+                    اختر من النماذج الجاهزة أو ألصق رابط صورة مباشرة / Google Drive مع حفظ فوري لجميع الزوار
                   </p>
                 </div>
 
@@ -2393,6 +2441,176 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span>حفظ جميع إعدادات المنصة</span>
                 </button>
               </div>
+
+              {/* Dedicated Page Backgrounds Section */}
+              {(settingsCategory === 'all' || settingsCategory === 'backgrounds') && (
+                <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-amber-50/70 via-slate-50 to-white dark:from-amber-950/20 dark:via-slate-800/40 dark:to-slate-900 border border-amber-500/25 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-black text-amber-700 dark:text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+                        <ImageIcon className="w-4 h-4" />
+                        <span>إعدادات الخلفيات المخصصة (الفصول، حول المنصة، المكتبة، الدروس، وباقي المنصة)</span>
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        حدد القسم المطلوب، ثم اختر نموذج خلفية أو أدرج رابط صورة من Google Drive أو رابطاً مباشراً.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Page Target Selector */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {(
+                      [
+                        { id: 'platform', label: 'باقي صفحات المنصة' },
+                        { id: 'semesters', label: 'خلفية الفصول الدراسية' },
+                        { id: 'about', label: 'خلفية حول المنصة' },
+                        { id: 'library', label: 'خلفية المكتبة الرقمية' },
+                        { id: 'lessons', label: 'خلفية صفحات الدروس' },
+                      ] as Array<{ id: keyof PlatformBackgrounds; label: string }>
+                    ).map(tab => {
+                      const active = activeBgTarget === tab.id;
+                      const currentCfg = pageBackgroundsField[tab.id];
+                      const hasCustom = Boolean(
+                        currentCfg?.imageUrl || (currentCfg?.presetId && currentCfg.presetId !== 'default')
+                      );
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setActiveBgTarget(tab.id)}
+                          className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                            active
+                              ? 'border-amber-500 bg-amber-500 text-slate-950 font-black shadow-xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-amber-400'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-bold leading-snug">{tab.label}</span>
+                            {hasCustom && !active && (
+                              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Target Background Editor */}
+                  {(() => {
+                    const activeCfg: PlatformPageBackground = pageBackgroundsField[activeBgTarget] || {
+                      presetId: 'default',
+                      imageUrl: '',
+                      opacity: 0.16,
+                    };
+                    const setTargetCfg = (patch: Partial<PlatformPageBackground>) => {
+                      setPageBackgroundsField(prev => ({
+                        ...prev,
+                        [activeBgTarget]: {
+                          ...(prev[activeBgTarget] || { presetId: 'default', opacity: 0.16 }),
+                          ...patch,
+                        },
+                      }));
+                    };
+
+                    return (
+                      <div className="space-y-4 pt-2">
+                        {/* Presets Grid */}
+                        <div className="space-y-2">
+                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            اختر من نماذج الخلفيات الجاهزة:
+                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            {PLATFORM_BACKGROUND_PRESETS.map(preset => {
+                              const isSelected =
+                                !activeCfg.imageUrl?.trim() &&
+                                (activeCfg.presetId || 'default') === preset.id;
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  onClick={() => setTargetCfg({ presetId: preset.id, imageUrl: '' })}
+                                  className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer space-y-2 ${
+                                    isSelected
+                                      ? 'border-amber-500 ring-2 ring-amber-400/40 bg-white dark:bg-slate-900'
+                                      : 'border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/60 hover:border-amber-400/70'
+                                  }`}
+                                >
+                                  <div className={`w-full h-14 rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden relative ${preset.previewClass}`}>
+                                    {preset.imageUrl && (
+                                      <img
+                                        src={preset.imageUrl}
+                                        alt={preset.label}
+                                        className="w-full h-full object-cover opacity-80"
+                                      />
+                                    )}
+                                    {preset.cssBackground && (
+                                      <div
+                                        className="absolute inset-0"
+                                        style={{ background: preset.cssBackground }}
+                                      />
+                                    )}
+                                    {isSelected && (
+                                      <span className="absolute top-1.5 left-1.5 w-5 h-5 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center shadow-xs">
+                                        <Check className="w-3 h-3" />
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div>
+                                    <p className="text-[11px] font-bold text-slate-900 dark:text-white leading-tight">
+                                      {preset.label}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5 line-clamp-2">
+                                      {preset.subtitle}
+                                    </p>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Google Drive / Direct Image URL + Opacity */}
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-end">
+                          <div className="lg:col-span-2">
+                            <MediaLinkField
+                              label="أو ألصق رابط صورة خلفية مخصصة (Google Drive أو رابط مباشر)"
+                              value={activeCfg.imageUrl || ''}
+                              onChange={val =>
+                                setTargetCfg({
+                                  imageUrl: normalizeMediaPath(val),
+                                  presetId: val.trim() ? 'custom' : activeCfg.presetId || 'default',
+                                })
+                              }
+                              quickPath="https://drive.google.com/file/d/..."
+                              onCopied={msg => showAlert(msg)}
+                            />
+                          </div>
+                          <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-bold text-slate-700 dark:text-slate-300">وضوح وشفافية الخلفية</span>
+                              <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
+                                {Math.round((activeCfg.opacity ?? 0.16) * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.05}
+                              max={0.5}
+                              step={0.02}
+                              value={activeCfg.opacity ?? 0.16}
+                              onChange={e => setTargetCfg({ opacity: parseFloat(e.target.value) })}
+                              className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {(settingsCategory === 'all' || settingsCategory === 'branding_components') && (
+              <>
 
               {/* 1. Identity & Academic Branding */}
               <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/60 space-y-4">
@@ -2659,6 +2877,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
+              </>
+              )}
+
               <div className="flex justify-end pt-2">
                 <button
                   type="submit"
@@ -2669,6 +2890,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               </div>
             </form>
+            )}
           </div>
         )}
 

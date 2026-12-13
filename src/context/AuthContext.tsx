@@ -43,6 +43,11 @@ interface AuthContextType {
   submitQuizScore: (lessonId: string, score: number) => Promise<void>;
   recordLessonVisited: (lessonId: string, subjectId?: string) => Promise<void>;
   recordPdfOpened: (pdfId: string) => Promise<void>;
+  toggleBookmarkLesson: (lessonId: string) => Promise<void>;
+  toggleBookmarkPdf: (pdfId: string) => Promise<void>;
+  saveLessonNote: (lessonId: string, text: string) => Promise<void>;
+  saveMediaPosition: (type: 'audio' | 'video', mediaId: string, seconds: number) => void;
+  savePdfPosition: (pdfId: string, pos: { pageNote?: string; zoom?: number }) => void;
   switchUserRoleDemo: (role: UserRole) => void;
   refreshProgress: () => Promise<void>;
   updateUserProfile: (data: Partial<User>) => Promise<AuthActionResult>;
@@ -58,6 +63,13 @@ const createDefaultGuestProgress = (): StudentProgress => ({
   completedLessonIds: [],
   visitedLessonIds: [],
   quizScores: {},
+  bestQuizScores: {},
+  bookmarkedLessonIds: [],
+  bookmarkedPdfIds: [],
+  lessonNotes: {},
+  audioPositions: {},
+  videoPositions: {},
+  pdfPositions: {},
   downloadedPdfs: [],
   updatedAt: new Date().toISOString()
 });
@@ -78,13 +90,22 @@ function loadGuestProgress(): StudentProgress {
     const parsed = JSON.parse(raw);
     const completed = Array.isArray(parsed.completedLessonIds) ? parsed.completedLessonIds : [];
     const visited = Array.isArray(parsed.visitedLessonIds) ? parsed.visitedLessonIds : [...completed];
+    const quizScores = parsed.quizScores && typeof parsed.quizScores === 'object' ? parsed.quizScores : {};
+    const bestQuizScores = parsed.bestQuizScores && typeof parsed.bestQuizScores === 'object' ? parsed.bestQuizScores : { ...quizScores };
     return {
       userId: 'guest-local',
       completedLessonIds: completed,
       visitedLessonIds: visited,
       lastLessonId: typeof parsed.lastLessonId === 'string' ? parsed.lastLessonId : undefined,
       lastSubjectId: typeof parsed.lastSubjectId === 'string' ? parsed.lastSubjectId : undefined,
-      quizScores: parsed.quizScores && typeof parsed.quizScores === 'object' ? parsed.quizScores : {},
+      quizScores,
+      bestQuizScores,
+      bookmarkedLessonIds: Array.isArray(parsed.bookmarkedLessonIds) ? parsed.bookmarkedLessonIds : [],
+      bookmarkedPdfIds: Array.isArray(parsed.bookmarkedPdfIds) ? parsed.bookmarkedPdfIds : [],
+      lessonNotes: parsed.lessonNotes && typeof parsed.lessonNotes === 'object' ? parsed.lessonNotes : {},
+      audioPositions: parsed.audioPositions && typeof parsed.audioPositions === 'object' ? parsed.audioPositions : {},
+      videoPositions: parsed.videoPositions && typeof parsed.videoPositions === 'object' ? parsed.videoPositions : {},
+      pdfPositions: parsed.pdfPositions && typeof parsed.pdfPositions === 'object' ? parsed.pdfPositions : {},
       downloadedPdfs: Array.isArray(parsed.downloadedPdfs) ? parsed.downloadedPdfs : [],
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
     };
@@ -123,6 +144,7 @@ export const isSupervisorEmail = (email?: string): boolean => {
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Strictly true only inside local dev / AI Studio preview frames (never in deployed/uploaded builds)
   const isProjectEnvironment =
     typeof window !== 'undefined' && (
       window.location.hostname === 'localhost' ||
@@ -130,11 +152,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.location.hostname.includes('webcontainer') ||
       window.location.hostname.includes('ais-dev-') ||
       window.location.hostname.includes('ais-pre-') ||
-      window.location.hostname.includes('run.app') ||
-      window.location.hostname.includes('googleusercontent.com') ||
-      (!window.location.hostname.includes('pages.dev') &&
-       !window.location.hostname.includes('netlify.app') &&
-       !window.location.hostname.includes('vercel.app'))
+      window.location.hostname.includes('scf.usercontent.goog') ||
+      window.location.hostname.includes('aistudio') ||
+      window.location.hostname.includes('run.app')
     );
 
   // Security: Keep authenticated user & Bearer token strictly in memory (never in localStorage)
@@ -440,6 +460,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!user) {
       setGuestProgress(prev => {
         const newScores = { ...prev.quizScores, [lessonId]: score };
+        const prevBest = prev.bestQuizScores?.[lessonId] ?? prev.quizScores?.[lessonId] ?? 0;
+        const newBestScores = { ...(prev.bestQuizScores || {}), [lessonId]: Math.max(prevBest, score) };
         const completed = score >= 60 && !prev.completedLessonIds.includes(lessonId)
           ? [...prev.completedLessonIds, lessonId]
           : prev.completedLessonIds;
@@ -448,6 +470,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const next: StudentProgress = {
           ...prev,
           quizScores: newScores,
+          bestQuizScores: newBestScores,
           completedLessonIds: completed,
           visitedLessonIds: updatedVisited,
           lastLessonId: lessonId,
@@ -478,10 +501,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         completedLessonIds: [],
         visitedLessonIds: [],
         quizScores: {},
+        bestQuizScores: {},
         downloadedPdfs: [],
         updatedAt: new Date().toISOString()
       };
       const newScores = { ...current.quizScores, [lessonId]: score };
+      const prevBest = current.bestQuizScores?.[lessonId] ?? current.quizScores?.[lessonId] ?? 0;
+      const newBestScores = { ...(current.bestQuizScores || {}), [lessonId]: Math.max(prevBest, score) };
       const completed = score >= 60 && !current.completedLessonIds.includes(lessonId)
         ? [...current.completedLessonIds, lessonId]
         : current.completedLessonIds;
@@ -490,6 +516,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return {
         ...current,
         quizScores: newScores,
+        bestQuizScores: newBestScores,
         completedLessonIds: completed,
         visitedLessonIds: updatedVisited,
         updatedAt: new Date().toISOString()
@@ -597,6 +624,264 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {}
   };
 
+  const toggleBookmarkLesson = async (lessonId: string) => {
+    if (!lessonId) return;
+    if (!user) {
+      setGuestProgress(prev => {
+        const list = Array.isArray(prev.bookmarkedLessonIds) ? prev.bookmarkedLessonIds : [];
+        const exists = list.includes(lessonId);
+        const next: StudentProgress = {
+          ...prev,
+          bookmarkedLessonIds: exists ? list.filter(id => id !== lessonId) : [lessonId, ...list],
+          updatedAt: new Date().toISOString()
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
+    setUserProgress(prev => {
+      const current = prev || {
+        userId: user.id,
+        completedLessonIds: [],
+        visitedLessonIds: [],
+        quizScores: {},
+        downloadedPdfs: [],
+        updatedAt: new Date().toISOString()
+      };
+      const list = Array.isArray(current.bookmarkedLessonIds) ? current.bookmarkedLessonIds : [];
+      const exists = list.includes(lessonId);
+      return {
+        ...current,
+        bookmarkedLessonIds: exists ? list.filter(id => id !== lessonId) : [lessonId, ...list],
+        updatedAt: new Date().toISOString()
+      };
+    });
+
+    try {
+      const res = await fetch('/api/progress/track', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ bookmarkLessonId: lessonId })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.progress) setUserProgress(data.progress);
+      }
+    } catch {}
+  };
+
+  const toggleBookmarkPdf = async (pdfId: string) => {
+    if (!pdfId) return;
+    if (!user) {
+      setGuestProgress(prev => {
+        const list = Array.isArray(prev.bookmarkedPdfIds) ? prev.bookmarkedPdfIds : [];
+        const exists = list.includes(pdfId);
+        const next: StudentProgress = {
+          ...prev,
+          bookmarkedPdfIds: exists ? list.filter(id => id !== pdfId) : [pdfId, ...list],
+          updatedAt: new Date().toISOString()
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
+    setUserProgress(prev => {
+      const current = prev || {
+        userId: user.id,
+        completedLessonIds: [],
+        visitedLessonIds: [],
+        quizScores: {},
+        downloadedPdfs: [],
+        updatedAt: new Date().toISOString()
+      };
+      const list = Array.isArray(current.bookmarkedPdfIds) ? current.bookmarkedPdfIds : [];
+      const exists = list.includes(pdfId);
+      return {
+        ...current,
+        bookmarkedPdfIds: exists ? list.filter(id => id !== pdfId) : [pdfId, ...list],
+        updatedAt: new Date().toISOString()
+      };
+    });
+
+    try {
+      const res = await fetch('/api/progress/track', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ bookmarkPdfId: pdfId })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.progress) setUserProgress(data.progress);
+      }
+    } catch {}
+  };
+
+  const saveLessonNote = async (lessonId: string, text: string) => {
+    if (!lessonId) return;
+    const now = new Date().toISOString();
+    const cleaned = text.trim();
+    if (!user) {
+      setGuestProgress(prev => {
+        const notes = { ...(prev.lessonNotes || {}) };
+        if (cleaned) {
+          notes[lessonId] = { text: cleaned, updatedAt: now };
+        } else {
+          delete notes[lessonId];
+        }
+        const next: StudentProgress = {
+          ...prev,
+          lessonNotes: notes,
+          updatedAt: now
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
+    setUserProgress(prev => {
+      const current = prev || {
+        userId: user.id,
+        completedLessonIds: [],
+        visitedLessonIds: [],
+        quizScores: {},
+        downloadedPdfs: [],
+        updatedAt: now
+      };
+      const notes = { ...(current.lessonNotes || {}) };
+      if (cleaned) {
+        notes[lessonId] = { text: cleaned, updatedAt: now };
+      } else {
+        delete notes[lessonId];
+      }
+      return { ...current, lessonNotes: notes, updatedAt: now };
+    });
+
+    try {
+      const res = await fetch('/api/progress/track', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ noteLessonId: lessonId, noteText: cleaned })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.progress) setUserProgress(data.progress);
+      }
+    } catch {}
+  };
+
+  const saveMediaPosition = useCallback((type: 'audio' | 'video', mediaId: string, seconds: number) => {
+    if (!mediaId || !Number.isFinite(seconds) || seconds < 0) return;
+    const cleanSeconds = Math.floor(seconds);
+    if (!user) {
+      setGuestProgress(prev => {
+        const field = type === 'audio' ? 'audioPositions' : 'videoPositions';
+        const next: StudentProgress = {
+          ...prev,
+          [field]: { ...(prev[field] || {}), [mediaId]: cleanSeconds },
+          updatedAt: new Date().toISOString()
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
+    setUserProgress(prev => {
+      const current = prev || {
+        userId: user.id,
+        completedLessonIds: [],
+        visitedLessonIds: [],
+        quizScores: {},
+        downloadedPdfs: [],
+        updatedAt: new Date().toISOString()
+      };
+      const field = type === 'audio' ? 'audioPositions' : 'videoPositions';
+      return {
+        ...current,
+        [field]: { ...(current[field] || {}), [mediaId]: cleanSeconds },
+        updatedAt: new Date().toISOString()
+      };
+    });
+
+    fetch('/api/progress/track', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(
+        type === 'audio'
+          ? { audioPosition: { id: mediaId, seconds: cleanSeconds } }
+          : { videoPosition: { id: mediaId, seconds: cleanSeconds } }
+      )
+    }).catch(() => {});
+  }, [user, getAuthHeaders]);
+
+  const savePdfPosition = useCallback((pdfId: string, pos: { pageNote?: string; zoom?: number }) => {
+    if (!pdfId) return;
+    const now = new Date().toISOString();
+    if (!user) {
+      setGuestProgress(prev => {
+        const prevEntry = prev.pdfPositions?.[pdfId] || { updatedAt: now };
+        const next: StudentProgress = {
+          ...prev,
+          pdfPositions: {
+            ...(prev.pdfPositions || {}),
+            [pdfId]: {
+              ...prevEntry,
+              ...(pos.pageNote !== undefined ? { pageNote: pos.pageNote } : {}),
+              ...(pos.zoom !== undefined ? { zoom: pos.zoom } : {}),
+              updatedAt: now
+            }
+          },
+          updatedAt: now
+        };
+        saveGuestProgress(next);
+        return next;
+      });
+      return;
+    }
+
+    setUserProgress(prev => {
+      const current = prev || {
+        userId: user.id,
+        completedLessonIds: [],
+        visitedLessonIds: [],
+        quizScores: {},
+        downloadedPdfs: [],
+        updatedAt: now
+      };
+      const prevEntry = current.pdfPositions?.[pdfId] || { updatedAt: now };
+      return {
+        ...current,
+        pdfPositions: {
+          ...(current.pdfPositions || {}),
+          [pdfId]: {
+            ...prevEntry,
+            ...(pos.pageNote !== undefined ? { pageNote: pos.pageNote } : {}),
+            ...(pos.zoom !== undefined ? { zoom: pos.zoom } : {}),
+            updatedAt: now
+          }
+        },
+        updatedAt: now
+      };
+    });
+
+    fetch('/api/progress/track', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        pdfPosition: {
+          id: pdfId,
+          pageNote: pos.pageNote,
+          zoom: pos.zoom
+        }
+      })
+    }).catch(() => {});
+  }, [user, getAuthHeaders]);
+
   const switchUserRoleDemo = (_role: UserRole) => {
     // Disabled for production security: roles come strictly from server-verified accounts
   };
@@ -666,6 +951,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         submitQuizScore,
         recordLessonVisited,
         recordPdfOpened,
+        toggleBookmarkLesson,
+        toggleBookmarkPdf,
+        saveLessonNote,
+        saveMediaPosition,
+        savePdfPosition,
         switchUserRoleDemo,
         refreshProgress,
         updateUserProfile

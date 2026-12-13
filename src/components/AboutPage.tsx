@@ -5,6 +5,7 @@ import { SilhouetteAvatar } from './SilhouetteAvatar';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { resolveImageUrl, getGoogleDriveImageFallbackUrl } from '../utils/mediaUrl';
+import { PageBackgroundLayer } from '../utils/backgrounds';
 import { 
   Building2, 
   Award, 
@@ -39,7 +40,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   onNavigateToAdmin,
   onExploreSemesters
 }) => {
-  const { canManagePlatformSettings, canManageResearchers, getAuthHeaders } = useAuth();
+  const { canManagePlatformSettings, canManageResearchers, isProjectEnvironment, getAuthHeaders } = useAuth();
   const { isRtl } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
   const [filterGender, setFilterGender] = useState<'all' | 'ذكر' | 'أنثى'>('all');
@@ -234,8 +235,9 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   };
 
   return (
-    <div className="py-10 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+    <div className="relative py-10 bg-slate-50 dark:bg-slate-950 min-h-screen transition-colors overflow-hidden">
+      <PageBackgroundLayer background={platformInfo.pageBackgrounds?.about} />
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
         
         {/* Academic Master Header */}
         <div className="relative p-8 sm:p-12 rounded-3xl bg-slate-900 text-white border border-amber-900/40 shadow-2xl overflow-hidden">
@@ -270,15 +272,17 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                 تحت إشراف: {platformInfo.supervisor.name}
               </span>
 
-              <button
-                type="button"
-                onClick={handleDownloadWordGuide}
-                disabled={downloadingGuide}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-60"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{downloadingGuide ? 'جاري تجهيز الملف...' : 'تحميل الدليل الشامل للمنصة (Word)'}</span>
-              </button>
+              {isProjectEnvironment && (
+                <button
+                  type="button"
+                  onClick={handleDownloadWordGuide}
+                  disabled={downloadingGuide}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{downloadingGuide ? 'جاري تجهيز الملف...' : 'تحميل الدليل الشامل للمنصة (Word)'}</span>
+                </button>
+              )}
 
               {canManagePlatformSettings && onNavigateToAdmin && (
                 <button

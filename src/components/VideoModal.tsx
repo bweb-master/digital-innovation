@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { resolveVideoEmbedUrl, detectMediaSourceBadge } from '../utils/mediaUrl';
@@ -11,19 +11,22 @@ interface VideoModalProps {
 }
 
 export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdateVideoUrl }) => {
-  const { canEditCurriculum, canManageMedia } = useAuth();
+  const { canEditCurriculum, canManageMedia, progress, saveMediaPosition } = useAuth();
   const canEditVideo = canEditCurriculum || canManageMedia;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isEditingUrl, setIsEditingUrl] = useState(false);
   const [editUrlInput, setEditUrlInput] = useState('');
   const [localVideoUrl, setLocalVideoUrl] = useState('');
-  const [copiedUrl, setCopiedUrl] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lastSavedRef = useRef<number>(0);
 
   useEffect(() => {
     setLocalVideoUrl(video?.youtubeUrl || '');
     setIsEditingUrl(false);
     setShowMobileMenu(false);
+    lastSavedRef.current = 0;
   }, [video]);
 
   if (!video) return null;
@@ -34,8 +37,6 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
     if (!urlToCopy?.trim()) return;
     try {
       await navigator.clipboard.writeText(urlToCopy.trim());
-      setCopiedUrl(true);
-      setTimeout(() => setCopiedUrl(false), 2000);
     } catch {
       // ignore
     }
@@ -71,12 +72,36 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
         ? `${embedUrl}&autoplay=1&playsinline=1`
         : `${embedUrl}?autoplay=1&playsinline=1&rel=0`);
 
+  const handleDirectLoadedMetadata = () => {
+    if (!videoRef.current) return;
+    const dur = videoRef.current.duration;
+    const savedPos = progress?.videoPositions?.[video.id];
+    if (savedPos && savedPos > 3 && (!dur || savedPos < dur - 3)) {
+      videoRef.current.currentTime = savedPos;
+    }
+  };
+
+  const handleDirectTimeUpdate = () => {
+    if (!videoRef.current) return;
+    const t = videoRef.current.currentTime;
+    if (Math.abs(t - lastSavedRef.current) >= 3) {
+      lastSavedRef.current = t;
+      saveMediaPosition('video', video.id, t);
+    }
+  };
+
+  const handleDirectPause = () => {
+    if (videoRef.current && videoRef.current.currentTime > 2) {
+      saveMediaPosition('video', video.id, videoRef.current.currentTime);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-6 bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200">
       <div
         className={`relative w-full ${isFullscreen ? 'h-full max-w-none' : 'h-full sm:h-auto sm:max-w-4xl'} bg-slate-900 border-0 sm:border sm:border-slate-700 rounded-none sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col transition-all duration-300`}
       >
-        {/* Desktop Header Bar (Hidden on Mobile for True Fullscreen) */}
+        {/* Desktop Header Bar */}
         <div className="hidden sm:flex flex-row items-center justify-between px-5 py-3.5 bg-slate-800/90 border-b border-slate-700/80 gap-3">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-rose-600/20 text-rose-400 flex items-center justify-center shrink-0">
@@ -93,16 +118,6 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleCopyVideoUrl(activeUrl)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-700/70 hover:bg-slate-700 text-slate-200 border border-slate-600 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
-              title="نسخ رابط الفيديو"
-            >
-              {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-400" />}
-              <span>{copiedUrl ? 'تم النسخ' : 'نسخ الرابط'}</span>
-            </button>
-
             {canEditVideo && (
               <button
                 onClick={handleStartEdit}
@@ -122,7 +137,10 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
             <button
-              onClick={onClose}
+              onClick={() => {
+                handleDirectPause();
+                onClose();
+              }}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-rose-600 transition-colors cursor-pointer"
               title="إغلاق النافذة"
             >
@@ -131,7 +149,7 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
           </div>
         </div>
 
-        {/* Inline URL Editing Bar */}
+        {/* Inline URL Editing Bar (Editors Only) */}
         {isEditingUrl && canEditVideo && (
           <div className="p-3 bg-slate-950 border-b border-amber-500/30 flex flex-col gap-2 text-xs animate-in slide-in-from-top-2">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -192,16 +210,6 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
                 </button>
               </div>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-400">
-              <span>مسار محلي:</span>
-              <button
-                type="button"
-                onClick={() => setEditUrlInput('media\\videos\\example.mp4')}
-                className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 font-mono hover:bg-amber-500/20 cursor-pointer"
-              >
-                media\videos\example.mp4
-              </button>
-            </div>
           </div>
         )}
 
@@ -209,20 +217,32 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
         <div className={`relative bg-black flex-1 min-h-[360px] ${isFullscreen ? 'h-full' : 'sm:aspect-video'}`}>
           {sourceType === 'direct' ? (
             <video
+              ref={videoRef}
               src={embedUrl}
               autoPlay
               controls
               playsInline
+              onLoadedMetadata={handleDirectLoadedMetadata}
+              onTimeUpdate={handleDirectTimeUpdate}
+              onPause={handleDirectPause}
               className="w-full h-full object-contain"
             />
           ) : (
-            <iframe
-              src={videoSrc}
-              title={video.title}
-              className="w-full h-full border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
-              allowFullScreen
-            />
+            <>
+              {sourceType === 'google-drive' && (
+                <>
+                  <div className="pointer-events-auto absolute top-0 right-0 w-16 h-14 bg-black z-20" aria-hidden="true" />
+                  <div className="pointer-events-auto absolute top-0 left-0 w-16 h-14 bg-black z-20" aria-hidden="true" />
+                </>
+              )}
+              <iframe
+                src={videoSrc}
+                title={video.title}
+                className="w-full h-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
+                allowFullScreen
+              />
+            </>
           )}
         </div>
 
@@ -230,17 +250,7 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
         <div className="hidden sm:flex px-5 py-2.5 bg-slate-900 border-t border-slate-800 flex-wrap items-center justify-between text-xs text-slate-400 gap-2">
           <div className="flex items-center gap-2">
             <Shield className="w-3.5 h-3.5 text-amber-500" />
-            <span>مشاهدة آمنة ومباشرة داخل المنصة</span>
-            {sourceType === 'google-drive' && (
-              <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-bold text-[10px]">
-                Google Drive مباشر
-              </span>
-            )}
-            {sourceType === 'youtube' && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 font-bold text-[10px]">
-                YouTube مدمج
-              </span>
-            )}
+            <span>مشاهدة مدمجة داخل المنصة</span>
           </div>
           <span className="font-mono text-slate-400">{video.duration}</span>
         </div>
@@ -257,15 +267,6 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => handleCopyVideoUrl(activeUrl)}
-              className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-400" />}
-              <span>{copiedUrl ? 'تم نسخ الرابط' : 'نسخ رابط الفيديو'}</span>
-            </button>
-
             {canEditVideo && (
               <button
                 type="button"
@@ -279,7 +280,10 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                handleDirectPause();
+                onClose();
+              }}
               className="w-full py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -300,4 +304,3 @@ export const VideoModal: React.FC<VideoModalProps> = ({ video, onClose, onUpdate
     </div>
   );
 };
-

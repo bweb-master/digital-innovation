@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { AudioItem } from '../types';
 import { resolveAudioSource } from '../utils/mediaUrl';
+import { useAuth } from '../context/AuthContext';
+import { usePlatformSettings } from '../context/PlatformSettingsContext';
 import {
   Play,
   Pause,
@@ -13,14 +15,10 @@ import {
   ListMusic,
   Edit3,
   Trash2,
-  ExternalLink,
-  ShieldCheck,
-  Copy,
-  Check,
-  Link2,
   Menu,
   X,
-  ArrowRight
+  ArrowRight,
+  Repeat
 } from 'lucide-react';
 
 export interface AudioMobileNavItem {
@@ -51,57 +49,62 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
   mobileNavigationItems,
   onExitMobileAudio
 }) => {
+  const { progress, saveMediaPosition } = useAuth();
+  const { settings } = usePlatformSettings();
+  const defaultRate = settings.defaultAudioSpeed || 1;
+
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
-  const [playbackRate, setPlaybackRate] = useState(1);
-  const [useDriveEmbed, setUseDriveEmbed] = useState(false);
-  const [audioError, setAudioError] = useState(false);
-  const [copiedAudioId, setCopiedAudioId] = useState<string | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<number>(defaultRate);
+  const [isLooping, setIsLooping] = useState(false);
+  const [resumedFromSec, setResumedFromSec] = useState<number | null>(null);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastSavedRef = useRef<number>(0);
 
   const currentAudio = audios && audios.length > 0 ? audios[currentIndex] : null;
   const audioInfo = currentAudio ? resolveAudioSource(currentAudio.audioUrl) : null;
 
-  const handleCopyAudioUrl = async (id: string, url: string) => {
-    if (!url?.trim()) return;
-    try {
-      await navigator.clipboard.writeText(url.trim());
-      setCopiedAudioId(id);
-      setTimeout(() => setCopiedAudioId(null), 2000);
-    } catch {
-      // ignore
+  // Sync default speed from platform settings
+  useEffect(() => {
+    setPlaybackRate(defaultRate);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = defaultRate;
     }
-  };
+  }, [defaultRate]);
 
   useEffect(() => {
     setIsPlaying(false);
     setCurrentTime(0);
-    setAudioError(false);
-    setUseDriveEmbed(false);
+    setResumedFromSec(null);
+    lastSavedRef.current = 0;
     if (audioRef.current) {
       audioRef.current.currentTime = 0;
+      audioRef.current.playbackRate = playbackRate;
     }
-  }, [currentIndex]);
+  }, [currentIndex, currentAudio?.id]);
 
-  const handleAudioError = () => {
-    setAudioError(true);
-    if (audioInfo?.isGoogleDrive) {
-      setUseDriveEmbed(true);
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.loop = isLooping;
     }
-  };
+  }, [isLooping]);
 
   const togglePlay = () => {
     if (!audioRef.current) return;
     if (isPlaying) {
       audioRef.current.pause();
       setIsPlaying(false);
+      if (currentAudio && audioRef.current.currentTime > 2) {
+        saveMediaPosition('audio', currentAudio.id, audioRef.current.currentTime);
+      }
     } else {
+      audioRef.current.playbackRate = playbackRate;
       audioRef.current.play().then(() => {
         setIsPlaying(true);
       }).catch(() => {
@@ -111,17 +114,35 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
   };
 
   const handleTimeUpdate = () => {
-    if (audioRef.current) {
-      setCurrentTime(audioRef.current.currentTime);
-      if (audioRef.current.duration && !isNaN(audioRef.current.duration)) {
-        setDuration(audioRef.current.duration);
-      }
+    if (!audioRef.current) return;
+    const t = audioRef.current.currentTime;
+    setCurrentTime(t);
+    if (audioRef.current.duration && !isNaN(audioRef.current.duration)) {
+      setDuration(audioRef.current.duration);
+    }
+    if (currentAudio && Math.abs(t - lastSavedRef.current) >= 3) {
+      lastSavedRef.current = t;
+      saveMediaPosition('audio', currentAudio.id, t);
     }
   };
 
   const handleLoadedMetadata = () => {
-    if (audioRef.current && !isNaN(audioRef.current.duration)) {
-      setDuration(audioRef.current.duration);
+    if (!audioRef.current) return;
+    const dur = audioRef.current.duration;
+    if (!isNaN(dur)) {
+      setDuration(dur);
+    }
+    audioRef.current.playbackRate = playbackRate;
+    audioRef.current.loop = isLooping;
+
+    // Resume from last saved position if valid
+    if (currentAudio) {
+      const savedPos = progress?.audioPositions?.[currentAudio.id];
+      if (savedPos && savedPos > 3 && (!dur || savedPos < dur - 3)) {
+        audioRef.current.currentTime = savedPos;
+        setCurrentTime(savedPos);
+        setResumedFromSec(Math.floor(savedPos));
+      }
     }
   };
 
@@ -131,11 +152,19 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
     if (audioRef.current) {
       audioRef.current.currentTime = time;
     }
+    if (currentAudio) {
+      saveMediaPosition('audio', currentAudio.id, time);
+    }
   };
 
   const handleSkip = (seconds: number) => {
     if (audioRef.current) {
-      audioRef.current.currentTime = Math.min(Math.max(audioRef.current.currentTime + seconds, 0), duration || 9999);
+      const next = Math.min(Math.max(audioRef.current.currentTime + seconds, 0), duration || 9999);
+      audioRef.current.currentTime = next;
+      setCurrentTime(next);
+      if (currentAudio) {
+        saveMediaPosition('audio', currentAudio.id, next);
+      }
     }
   };
 
@@ -161,7 +190,8 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
 
   const cyclePlaybackRate = () => {
     const rates = [1, 1.25, 1.5, 2];
-    const nextIdx = (rates.indexOf(playbackRate) + 1) % rates.length;
+    const currentIdx = rates.indexOf(playbackRate);
+    const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % rates.length;
     const newRate = rates[nextIdx];
     setPlaybackRate(newRate);
     if (audioRef.current) {
@@ -195,14 +225,23 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
   return (
     <div className="space-y-6">
       {/* Hidden Audio Engine Element */}
-      {currentAudio && (
+      {currentAudio && !audioInfo?.isGoogleDrive && (
         <audio
           ref={audioRef}
           src={audioInfo?.streamUrl || currentAudio.audioUrl}
           onTimeUpdate={handleTimeUpdate}
           onLoadedMetadata={handleLoadedMetadata}
-          onEnded={() => setIsPlaying(false)}
-          onError={handleAudioError}
+          onPause={() => {
+            if (currentAudio && audioRef.current && audioRef.current.currentTime > 2) {
+              saveMediaPosition('audio', currentAudio.id, audioRef.current.currentTime);
+            }
+          }}
+          onEnded={() => {
+            if (!isLooping) {
+              setIsPlaying(false);
+              if (currentAudio) saveMediaPosition('audio', currentAudio.id, 0);
+            }
+          }}
         />
       )}
 
@@ -217,17 +256,17 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-2 text-center md:text-right">
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold">
                   <Headphones className="w-3.5 h-3.5 text-amber-400" />
                   <span>المحاضرة الصوتية الرسمية</span>
                 </div>
-                {audioInfo?.isGoogleDrive && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[11px] font-bold flex items-center gap-1">
-                    <span>Google Drive صوتي مباشر</span>
+                {resumedFromSec !== null && resumedFromSec > 3 && (
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                    تمت المتابعة من {formatTime(resumedFromSec)}
                   </span>
                 )}
               </div>
-              <h3 className="text-xl sm:text-xl font-black text-white leading-snug">
+              <h3 className="text-xl font-black text-white leading-snug">
                 {currentAudio?.title || lessonTitle}
               </h3>
               <p className="text-xs text-amber-300 font-semibold flex items-center justify-center md:justify-start gap-1.5">
@@ -243,6 +282,16 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                   {currentAudio.duration}
                 </span>
               )}
+              {canEdit && currentAudio && audioInfo?.isGoogleDrive && onEditAudio && (
+                <button
+                  type="button"
+                  onClick={() => onEditAudio(currentAudio)}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 transition-colors cursor-pointer"
+                  title="تعديل هذا التسجيل الصوتي"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -255,46 +304,17 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
 
           {/* Conditional Player Mode */}
           {audioInfo?.isGoogleDrive ? (
-            <div className="space-y-4">
-              <div className="rounded-2xl overflow-hidden border border-amber-500/30 bg-slate-950 shadow-xl">
+            <div className="space-y-3">
+              <div className="relative rounded-2xl overflow-hidden border border-amber-500/30 bg-slate-950 shadow-xl">
+                {/* Shield top corners to prevent external pop-out */}
+                <div className="pointer-events-auto absolute top-0 right-0 w-14 h-12 bg-slate-950/90 z-10" aria-hidden="true" />
+                <div className="pointer-events-auto absolute top-0 left-0 w-14 h-12 bg-slate-950/90 z-10" aria-hidden="true" />
                 <iframe
                   src={audioInfo.embedUrl}
-                  className="w-full h-44 sm:h-44 border-0 bg-slate-950"
+                  className="w-full h-44 border-0 bg-slate-950"
                   allow="autoplay; encrypted-media"
                   title={currentAudio?.title || lessonTitle}
                 />
-              </div>
-
-              <div className="hidden md:flex p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200/90 flex-row items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>
-                    يعمل هذا التسجيل الصوتي مباشرة عبر Google Drive. تأكد من أن رابط الملف مضبوط على (أي شخص لديه الرابط).
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {audioInfo.viewUrl && (
-                    <a
-                      href={audioInfo.viewUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition-colors flex items-center gap-1"
-                    >
-                      <span>فتح في Drive</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                  {canEdit && currentAudio && onEditAudio && (
-                    <button
-                      type="button"
-                      onClick={() => onEditAudio(currentAudio)}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 transition-colors cursor-pointer"
-                      title="تعديل هذا التسجيل الصوتي"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
               </div>
             </div>
           ) : (
@@ -318,13 +338,28 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
 
               {/* Control Bar */}
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800/80">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5">
                   <button
                     onClick={cyclePlaybackRate}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-amber-300 border border-slate-700 transition-colors cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-amber-300 border border-slate-700 transition-colors cursor-pointer"
                     title="تغيير سرعة الصوت"
                   >
                     {playbackRate}x
+                  </button>
+
+                  {/* Loop Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setIsLooping(prev => !prev)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                      isLooping
+                        ? 'bg-amber-500 text-slate-950 border-amber-400'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                    }`}
+                    title={isLooping ? 'إيقاف تكرار المقطع' : 'تكرار المقطع (Loop)'}
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">تكرار</span>
                   </button>
 
                   <div className="flex items-center gap-2">
@@ -342,7 +377,7 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                       step="0.05"
                       value={isMuted ? 0 : volume}
                       onChange={handleVolumeChange}
-                      className="w-20 sm:w-24 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                      className="w-16 sm:w-24 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
                     />
                   </div>
                 </div>
@@ -378,7 +413,7 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                   </button>
                 </div>
 
-                {/* Desktop Edit/Delete Controls */}
+                {/* Desktop Edit/Delete Controls (Editors Only) */}
                 <div className="hidden md:flex items-center gap-2">
                   {canEdit && currentAudio && onEditAudio && (
                     <button
@@ -403,42 +438,6 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                   )}
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* Direct Copyable Audio Link Field (Desktop Only - moved into corner menu on mobile) */}
-          {currentAudio && (
-            <div className="hidden md:flex p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 items-center gap-2 text-xs">
-              <div className="flex items-center gap-1.5 text-amber-300 font-bold shrink-0">
-                <Link2 className="w-3.5 h-3.5" />
-                <span>رابط الصوت:</span>
-              </div>
-              <input
-                type="text"
-                readOnly
-                value={currentAudio.audioUrl}
-                dir="ltr"
-                onFocus={e => e.target.select()}
-                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 font-mono text-[11px] text-left focus:outline-none focus:border-amber-500"
-              />
-              <button
-                type="button"
-                onClick={() => handleCopyAudioUrl(currentAudio.id, currentAudio.audioUrl)}
-                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shrink-0 cursor-pointer inline-flex items-center gap-1 transition-colors"
-                title="نسخ رابط الملف الصوتي"
-              >
-                {copiedAudioId === currentAudio.id ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>تم النسخ</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>نسخ رابط الصوت</span>
-                  </>
-                )}
-              </button>
             </div>
           )}
         </div>
@@ -475,21 +474,6 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                   {idx === currentIndex && isPlaying && (
                     <span className="text-amber-600 dark:text-amber-400 font-bold">يعمل الآن</span>
                   )}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleCopyAudioUrl(aud.id, aud.audioUrl);
-                    }}
-                    className="p-1 hover:text-amber-500 cursor-pointer"
-                    title="نسخ رابط التسجيل الصوتي"
-                  >
-                    {copiedAudioId === aud.id ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-500" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
                   {canEdit && onEditAudio && (
                     <button
                       type="button"
@@ -533,6 +517,19 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                 {currentAudio?.speaker || defaultSpeaker || 'محاضرة صوتية'}
               </p>
             </div>
+
+            {!audioInfo?.isGoogleDrive && (
+              <button
+                type="button"
+                onClick={() => setIsLooping(prev => !prev)}
+                className={`w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  isLooping ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-200'
+                }`}
+              >
+                <Repeat className="w-3.5 h-3.5" />
+                <span>{isLooping ? 'التكرار مفعّل (Loop)' : 'تفعيل تكرار المقطع'}</span>
+              </button>
+            )}
 
             {audios.length > 1 && (
               <div className="space-y-1.5">
@@ -578,17 +575,6 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
                   ))}
                 </div>
               </div>
-            )}
-
-            {currentAudio && (
-              <button
-                type="button"
-                onClick={() => handleCopyAudioUrl(currentAudio.id, currentAudio.audioUrl)}
-                className="w-full py-2 px-3 rounded-xl bg-slate-800 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                {copiedAudioId === currentAudio.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-400" />}
-                <span>{copiedAudioId === currentAudio.id ? 'تم نسخ رابط الصوت' : 'نسخ رابط الصوت'}</span>
-              </button>
             )}
 
             {canEdit && currentAudio && (onEditAudio || onDeleteAudio) && (
@@ -649,4 +635,3 @@ export const AudioPlayerSection: React.FC<AudioPlayerSectionProps> = ({
     </div>
   );
 };
-

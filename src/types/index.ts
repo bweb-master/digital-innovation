@@ -126,13 +126,31 @@ export interface Semester {
   subjects: Subject[];
 }
 
+export interface LessonNoteEntry {
+  text: string;
+  updatedAt: string;
+}
+
+export interface PdfReadingPosition {
+  pageNote?: string;
+  zoom?: number;
+  updatedAt: string;
+}
+
 export interface StudentProgress {
   userId: string;
   completedLessonIds: string[];
   visitedLessonIds?: string[];
   lastLessonId?: string;
   lastSubjectId?: string;
-  quizScores: Record<string, number>; // lessonId -> percentage
+  quizScores: Record<string, number>; // latest score per lessonId -> percentage
+  bestQuizScores?: Record<string, number>; // highest score per lessonId -> percentage
+  bookmarkedLessonIds?: string[];
+  bookmarkedPdfIds?: string[];
+  lessonNotes?: Record<string, LessonNoteEntry>; // lessonId -> personal note
+  audioPositions?: Record<string, number>; // audioId -> playback seconds
+  videoPositions?: Record<string, number>; // videoId -> playback seconds
+  pdfPositions?: Record<string, PdfReadingPosition>; // pdfId -> last zoom/page note
   downloadedPdfs: string[];
   updatedAt: string;
 }
@@ -176,11 +194,17 @@ export type PlatformFontFamily =
 
 export type PlatformSoundStyle = 'chime' | 'wood' | 'pop';
 export type PlatformReadingTheme = 'warm' | 'parchment' | 'crisp';
+export type PlatformParagraphSpacing = 'compact' | 'balanced' | 'wide';
+export type PlatformAudioSpeed = 1 | 1.25 | 1.5;
 
 export interface PlatformUiSettings {
   fontFamily: PlatformFontFamily;
   fontSizePx: number;
   lineHeight: number;
+  justifyText: boolean;
+  highlightShariaTexts: boolean;
+  paragraphSpacing: PlatformParagraphSpacing;
+  defaultAudioSpeed: PlatformAudioSpeed;
   clickSoundEnabled: boolean;
   navigationSoundEnabled: boolean;
   soundStyle: PlatformSoundStyle;
@@ -200,6 +224,20 @@ export interface PlatformComponentVisibility {
   showFooterSocials: boolean;
 }
 
+export interface PlatformPageBackground {
+  presetId?: string;
+  imageUrl?: string;
+  opacity?: number; // 0.05 to 0.45
+}
+
+export interface PlatformBackgrounds {
+  platform?: PlatformPageBackground;
+  semesters?: PlatformPageBackground;
+  about?: PlatformPageBackground;
+  library?: PlatformPageBackground;
+  lessons?: PlatformPageBackground;
+}
+
 export interface PlatformInfo {
   platformName?: string;
   aboutTitle: string;
@@ -215,6 +253,7 @@ export interface PlatformInfo {
   heroDescription?: string;
   introVideoUrl?: string;
   heroImage?: string;
+  pageBackgrounds?: PlatformBackgrounds;
   contactEmail?: string;
   youtubeChannelUrl?: string;
   officialWebsiteUrl?: string;
@@ -224,3 +263,4 @@ export interface PlatformInfo {
   supervisor: SupervisorInfo;
   researchers: StudentResearcher[];
 }
+

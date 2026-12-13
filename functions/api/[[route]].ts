@@ -244,7 +244,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS platform_backups (id INTEGER PRIMARY KEY AUTOINCREMENT, entity_key TEXT NOT NULL, snapshot TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, first_name TEXT NOT NULL, last_name TEXT NOT NULL, gender TEXT NOT NULL DEFAULT 'ذكر', email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'طالب', assigned_roles TEXT NOT NULL DEFAULT '[]', publish_mode TEXT NOT NULL DEFAULT 'direct', student_id TEXT, phone TEXT, bio TEXT, created_at TEXT NOT NULL, updated_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS student_progress (user_id TEXT PRIMARY KEY, completed_lesson_ids TEXT NOT NULL DEFAULT '[]', visited_lesson_ids TEXT NOT NULL DEFAULT '[]', last_lesson_id TEXT, last_subject_id TEXT, quiz_scores TEXT NOT NULL DEFAULT '{}', downloaded_pdfs TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS student_progress (user_id TEXT PRIMARY KEY, completed_lesson_ids TEXT NOT NULL DEFAULT '[]', visited_lesson_ids TEXT NOT NULL DEFAULT '[]', last_lesson_id TEXT, last_subject_id TEXT, quiz_scores TEXT NOT NULL DEFAULT '{}', best_quiz_scores TEXT NOT NULL DEFAULT '{}', extra_data TEXT NOT NULL DEFAULT '{}', downloaded_pdfs TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS lesson_comments (id TEXT PRIMARY KEY, lesson_id TEXT NOT NULL, user_id TEXT, user_name TEXT NOT NULL, user_role TEXT NOT NULL, content TEXT NOT NULL, rating INTEGER NOT NULL DEFAULT 5, created_at TEXT NOT NULL)`,
 ];
 
@@ -257,6 +257,12 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
   } catch {}
   try {
     await db.prepare(`ALTER TABLE student_progress ADD COLUMN visited_lesson_ids TEXT NOT NULL DEFAULT '[]'`).run();
+  } catch {}
+  try {
+    await db.prepare(`ALTER TABLE student_progress ADD COLUMN best_quiz_scores TEXT NOT NULL DEFAULT '{}'`).run();
+  } catch {}
+  try {
+    await db.prepare(`ALTER TABLE student_progress ADD COLUMN extra_data TEXT NOT NULL DEFAULT '{}'`).run();
   } catch {}
 
   const now = new Date().toISOString();
@@ -1088,12 +1094,17 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         last_lesson_id: string | null;
         last_subject_id: string | null;
         quiz_scores: string;
+        best_quiz_scores?: string;
+        extra_data?: string;
         downloaded_pdfs: string;
         updated_at: string;
       }>();
 
     const completedIds = row ? JSON.parse(row.completed_lesson_ids || '[]') : [];
     const visitedIds = row?.visited_lesson_ids ? JSON.parse(row.visited_lesson_ids) : [...completedIds];
+    const quizScores = row ? JSON.parse(row.quiz_scores || '{}') : {};
+    const bestQuizScores = row?.best_quiz_scores ? JSON.parse(row.best_quiz_scores) : { ...quizScores };
+    const extra = row?.extra_data ? JSON.parse(row.extra_data) : {};
     const progress: StudentProgress = row
       ? {
           userId: row.user_id,
@@ -1101,7 +1112,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           visitedLessonIds: visitedIds,
           lastLessonId: row.last_lesson_id || undefined,
           lastSubjectId: row.last_subject_id || undefined,
-          quizScores: JSON.parse(row.quiz_scores || '{}'),
+          quizScores,
+          bestQuizScores,
+          bookmarkedLessonIds: extra.bookmarkedLessonIds || [],
+          bookmarkedPdfIds: extra.bookmarkedPdfIds || [],
+          lessonNotes: extra.lessonNotes || {},
+          audioPositions: extra.audioPositions || {},
+          videoPositions: extra.videoPositions || {},
+          pdfPositions: extra.pdfPositions || {},
           downloadedPdfs: JSON.parse(row.downloaded_pdfs || '[]'),
           updatedAt: row.updated_at,
         }
@@ -1110,6 +1128,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           completedLessonIds: [],
           visitedLessonIds: [],
           quizScores: {},
+          bestQuizScores: {},
+          bookmarkedLessonIds: [],
+          bookmarkedPdfIds: [],
+          lessonNotes: {},
+          audioPositions: {},
+          videoPositions: {},
+          pdfPositions: {},
           downloadedPdfs: [],
           updatedAt: new Date().toISOString(),
         };
@@ -1129,6 +1154,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const completed: string[] = row ? JSON.parse(row.completed_lesson_ids || '[]') : [];
     const visited: string[] = row?.visited_lesson_ids ? JSON.parse(row.visited_lesson_ids) : [...completed];
     const quizScores = row ? JSON.parse(row.quiz_scores || '{}') : {};
+    const bestQuizScores = row?.best_quiz_scores ? JSON.parse(row.best_quiz_scores) : { ...quizScores };
+    const extra = row?.extra_data ? JSON.parse(row.extra_data) : {};
     const downloadedPdfs = row ? JSON.parse(row.downloaded_pdfs || '[]') : [];
 
     const nextCompleted = completed.includes(body.lessonId)
@@ -1141,8 +1168,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const now = new Date().toISOString();
     await db
       .prepare(
-        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, last_lesson_id, last_subject_id, quiz_scores, downloaded_pdfs, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, last_lesson_id, last_subject_id, quiz_scores, best_quiz_scores, extra_data, downloaded_pdfs, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
            completed_lesson_ids = excluded.completed_lesson_ids,
            visited_lesson_ids = excluded.visited_lesson_ids,
@@ -1157,6 +1184,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         body.lessonId,
         body.subjectId || row?.last_subject_id || null,
         JSON.stringify(quizScores),
+        JSON.stringify(bestQuizScores),
+        JSON.stringify(extra),
         JSON.stringify(downloadedPdfs),
         now
       )
@@ -1170,6 +1199,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         lastLessonId: body.lessonId,
         lastSubjectId: body.subjectId || row?.last_subject_id || undefined,
         quizScores,
+        bestQuizScores,
+        ...extra,
         downloadedPdfs,
         updatedAt: now,
       },
@@ -1190,9 +1221,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const completed: string[] = row ? JSON.parse(row.completed_lesson_ids || '[]') : [];
     const visited: string[] = row?.visited_lesson_ids ? JSON.parse(row.visited_lesson_ids) : [...completed];
     const quizScores: Record<string, number> = row ? JSON.parse(row.quiz_scores || '{}') : {};
+    const bestQuizScores: Record<string, number> = row?.best_quiz_scores ? JSON.parse(row.best_quiz_scores) : { ...quizScores };
+    const extra = row?.extra_data ? JSON.parse(row.extra_data) : {};
     const downloadedPdfs = row ? JSON.parse(row.downloaded_pdfs || '[]') : [];
 
     quizScores[body.lessonId] = body.score;
+    bestQuizScores[body.lessonId] = Math.max(bestQuizScores[body.lessonId] || 0, body.score);
     if (body.score >= 60 && !completed.includes(body.lessonId)) {
       completed.push(body.lessonId);
     }
@@ -1203,15 +1237,16 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const now = new Date().toISOString();
     await db
       .prepare(
-        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, quiz_scores, downloaded_pdfs, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, quiz_scores, best_quiz_scores, extra_data, downloaded_pdfs, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
            completed_lesson_ids = excluded.completed_lesson_ids,
            visited_lesson_ids = excluded.visited_lesson_ids,
            quiz_scores = excluded.quiz_scores,
+           best_quiz_scores = excluded.best_quiz_scores,
            updated_at = excluded.updated_at`
       )
-      .bind(userId, JSON.stringify(completed), JSON.stringify(visited), JSON.stringify(quizScores), JSON.stringify(downloadedPdfs), now)
+      .bind(userId, JSON.stringify(completed), JSON.stringify(visited), JSON.stringify(quizScores), JSON.stringify(bestQuizScores), JSON.stringify(extra), JSON.stringify(downloadedPdfs), now)
       .run();
 
     return jsonResponse({
@@ -1220,6 +1255,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         completedLessonIds: completed,
         visitedLessonIds: visited,
         quizScores,
+        bestQuizScores,
+        ...extra,
         downloadedPdfs,
         updatedAt: now,
       },
@@ -1230,8 +1267,28 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const auth = await authenticateRequest(request, db);
     if (!auth) return jsonResponse({ error: 'يرجى تسجيل الدخول' }, 401);
 
-    const body = await readJsonBody<{ lessonId?: string; subjectId?: string; pdfId?: string }>(request);
-    if (!body?.lessonId && !body?.pdfId) {
+    const body = await readJsonBody<{
+      lessonId?: string;
+      subjectId?: string;
+      pdfId?: string;
+      bookmarkLessonId?: string;
+      bookmarkPdfId?: string;
+      noteLessonId?: string;
+      noteText?: string;
+      audioPosition?: { id: string; seconds: number };
+      videoPosition?: { id: string; seconds: number };
+      pdfPosition?: { id: string; pageNote?: string; zoom?: number };
+    }>(request);
+    if (
+      !body?.lessonId &&
+      !body?.pdfId &&
+      !body?.bookmarkLessonId &&
+      !body?.bookmarkPdfId &&
+      !body?.noteLessonId &&
+      !body?.audioPosition &&
+      !body?.videoPosition &&
+      !body?.pdfPosition
+    ) {
       return jsonResponse({ error: 'المعلومات غير مكتملة' }, 400);
     }
 
@@ -1240,7 +1297,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const completed: string[] = row ? JSON.parse(row.completed_lesson_ids || '[]') : [];
     const visited: string[] = row?.visited_lesson_ids ? JSON.parse(row.visited_lesson_ids) : [...completed];
     const quizScores: Record<string, number> = row ? JSON.parse(row.quiz_scores || '{}') : {};
+    const bestQuizScores: Record<string, number> = row?.best_quiz_scores ? JSON.parse(row.best_quiz_scores) : { ...quizScores };
+    const extra = row?.extra_data ? JSON.parse(row.extra_data) : {};
     const downloadedPdfs: string[] = row ? JSON.parse(row.downloaded_pdfs || '[]') : [];
+    const now = new Date().toISOString();
 
     if (body.lessonId && !visited.includes(body.lessonId)) {
       visited.push(body.lessonId);
@@ -1248,22 +1308,73 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (body.pdfId && !downloadedPdfs.includes(body.pdfId)) {
       downloadedPdfs.push(body.pdfId);
     }
+    if (body.bookmarkLessonId) {
+      const list: string[] = Array.isArray(extra.bookmarkedLessonIds) ? extra.bookmarkedLessonIds : [];
+      extra.bookmarkedLessonIds = list.includes(body.bookmarkLessonId)
+        ? list.filter((id) => id !== body.bookmarkLessonId)
+        : [body.bookmarkLessonId, ...list];
+    }
+    if (body.bookmarkPdfId) {
+      const list: string[] = Array.isArray(extra.bookmarkedPdfIds) ? extra.bookmarkedPdfIds : [];
+      extra.bookmarkedPdfIds = list.includes(body.bookmarkPdfId)
+        ? list.filter((id) => id !== body.bookmarkPdfId)
+        : [body.bookmarkPdfId, ...list];
+    }
+    if (body.noteLessonId) {
+      if (!extra.lessonNotes) extra.lessonNotes = {};
+      const cleaned = String(body.noteText || '').trim();
+      if (cleaned) {
+        extra.lessonNotes[body.noteLessonId] = { text: cleaned, updatedAt: now };
+      } else {
+        delete extra.lessonNotes[body.noteLessonId];
+      }
+    }
+    if (body.audioPosition && body.audioPosition.id && typeof body.audioPosition.seconds === 'number') {
+      if (!extra.audioPositions) extra.audioPositions = {};
+      extra.audioPositions[body.audioPosition.id] = Math.max(0, Math.floor(body.audioPosition.seconds));
+    }
+    if (body.videoPosition && body.videoPosition.id && typeof body.videoPosition.seconds === 'number') {
+      if (!extra.videoPositions) extra.videoPositions = {};
+      extra.videoPositions[body.videoPosition.id] = Math.max(0, Math.floor(body.videoPosition.seconds));
+    }
+    if (body.pdfPosition && body.pdfPosition.id) {
+      if (!extra.pdfPositions) extra.pdfPositions = {};
+      const prevPos = extra.pdfPositions[body.pdfPosition.id] || { updatedAt: now };
+      extra.pdfPositions[body.pdfPosition.id] = {
+        ...prevPos,
+        ...(body.pdfPosition.pageNote !== undefined ? { pageNote: String(body.pdfPosition.pageNote) } : {}),
+        ...(typeof body.pdfPosition.zoom === 'number' ? { zoom: body.pdfPosition.zoom } : {}),
+        updatedAt: now,
+      };
+    }
+
     const nextLessonId = body.lessonId || row?.last_lesson_id || null;
     const nextSubjectId = body.subjectId || row?.last_subject_id || null;
-    const now = new Date().toISOString();
 
     await db
       .prepare(
-        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, last_lesson_id, last_subject_id, quiz_scores, downloaded_pdfs, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO student_progress (user_id, completed_lesson_ids, visited_lesson_ids, last_lesson_id, last_subject_id, quiz_scores, best_quiz_scores, extra_data, downloaded_pdfs, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
            visited_lesson_ids = excluded.visited_lesson_ids,
            last_lesson_id = excluded.last_lesson_id,
            last_subject_id = excluded.last_subject_id,
+           extra_data = excluded.extra_data,
            downloaded_pdfs = excluded.downloaded_pdfs,
            updated_at = excluded.updated_at`
       )
-      .bind(userId, JSON.stringify(completed), JSON.stringify(visited), nextLessonId, nextSubjectId, JSON.stringify(quizScores), JSON.stringify(downloadedPdfs), now)
+      .bind(
+        userId,
+        JSON.stringify(completed),
+        JSON.stringify(visited),
+        nextLessonId,
+        nextSubjectId,
+        JSON.stringify(quizScores),
+        JSON.stringify(bestQuizScores),
+        JSON.stringify(extra),
+        JSON.stringify(downloadedPdfs),
+        now
+      )
       .run();
 
     return jsonResponse({
@@ -1274,6 +1385,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         lastLessonId: nextLessonId || undefined,
         lastSubjectId: nextSubjectId || undefined,
         quizScores,
+        bestQuizScores,
+        bookmarkedLessonIds: extra.bookmarkedLessonIds || [],
+        bookmarkedPdfIds: extra.bookmarkedPdfIds || [],
+        lessonNotes: extra.lessonNotes || {},
+        audioPositions: extra.audioPositions || {},
+        videoPositions: extra.videoPositions || {},
+        pdfPositions: extra.pdfPositions || {},
         downloadedPdfs,
         updatedAt: now,
       },

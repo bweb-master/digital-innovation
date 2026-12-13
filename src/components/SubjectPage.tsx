@@ -11,7 +11,8 @@ import {
   slugifyLessonId,
   sanitizeCustomSlug,
   getProfessorCreditLabel,
-  hasValidResearcherName
+  hasValidResearcherName,
+  getLessonSharePath
 } from '../utils/shareLink';
 import { 
   ArrowLeft, 
@@ -450,15 +451,17 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent" />
-                  <button
-                    type="button"
-                    onClick={() => handleCopyField(currentSubject.image || '')}
-                    className="absolute top-2 left-2 px-2 py-1 rounded-lg bg-slate-950/80 hover:bg-amber-500 text-amber-300 hover:text-slate-950 text-[10px] font-bold border border-amber-500/30 flex items-center gap-1 cursor-pointer transition-colors"
-                    title="نسخ رابط الصورة المصغرة للمادة"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>نسخ رابط الصورة</span>
-                  </button>
+                  {canEditCurriculum && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyField(currentSubject.image || '')}
+                      className="absolute top-2 left-2 px-2 py-1 rounded-lg bg-slate-950/80 hover:bg-amber-500 text-amber-300 hover:text-slate-950 text-[10px] font-bold border border-amber-500/30 flex items-center gap-1 cursor-pointer transition-colors"
+                      title="نسخ رابط الصورة المصغرة للمادة"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>نسخ رابط الصورة</span>
+                    </button>
+                  )}
                   <span className="absolute bottom-2 right-2.5 text-[11px] font-bold text-amber-300 font-mono px-2 py-0.5 rounded bg-black/60 backdrop-blur-xs border border-amber-500/30">
                     {currentSubject.code}
                   </span>
@@ -635,7 +638,7 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         setShareTarget({
-                          path: `/lesson/${lesson.id}`,
+                          path: getLessonSharePath(lesson),
                           title: lesson.title,
                           subtitle: currentSubject.title
                         });
