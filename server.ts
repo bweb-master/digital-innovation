@@ -742,7 +742,7 @@ app.get('/api/semesters', (req: Request, res: Response) => {
   res.json({ semesters: filterVisibleSemesters(semesters, auth?.user) });
 });
 
-app.put('/api/semesters', (req: Request, res: Response) => {
+const handleSaveSemestersRoute = (req: Request, res: Response) => {
   const auth = authenticateReq(req);
   if (!auth || !hasAnyStaffPermission(auth.user, ['edit_curriculum', 'add_subject_or_activity', 'manage_media', 'manage_pdfs', 'manage_quizzes'])) {
     return res.status(403).json({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المصرح لهم فقط' });
@@ -761,6 +761,118 @@ app.put('/api/semesters', (req: Request, res: Response) => {
     ? 'تم حفظ الإضافة في قائمة انتظار تأكيد المشرف العام بنجاح ✅'
     : 'تم حفظ تعديلات المنصة والمقررات مع نسخة احتياطية تلقائية بنجاح ✅';
   return res.json({ semesters: filterVisibleSemesters(semesters, auth.user), message: msg });
+};
+
+app.put('/api/semesters', handleSaveSemestersRoute);
+app.post('/api/semesters', handleSaveSemestersRoute);
+
+app.post('/api/lessons/save', (req: Request, res: Response) => {
+  const auth = authenticateReq(req);
+  if (!auth || !hasAnyStaffPermission(auth.user, ['edit_curriculum', 'add_subject_or_activity', 'manage_media', 'manage_pdfs', 'manage_quizzes'])) {
+    return res.status(403).json({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المصرح لهم فقط' });
+  }
+
+  const { lesson, subjectId, previousLessonId } = (req.body || {}) as {
+    lesson?: Lesson;
+    subjectId?: string;
+    previousLessonId?: string;
+  };
+  if (!lesson || !lesson.id) {
+    return res.status(400).json({ error: 'بيانات الدرس غير مكتملة' });
+  }
+
+  const targetId = previousLessonId || lesson.id;
+  const targetSubId = subjectId || lesson.subjectId;
+  const now = new Date().toISOString();
+  const isSupervisor = isSupervisorUser(auth.user);
+  const requiresApproval = !isSupervisor && normalizePublishMode(auth.user.publishMode) === 'requires_approval';
+  const submitterName = `${auth.user.firstName} ${auth.user.lastName}`.trim();
+
+  let existingLesson: Lesson | undefined;
+  for (const sem of semesters) {
+    for (const sub of sem.subjects || []) {
+      const found = (sub.lessons || []).find(l => l.id === targetId || l.id === lesson.id);
+      if (found) {
+        existingLesson = found;
+        break;
+      }
+    }
+    if (existingLesson) break;
+  }
+
+  const stampedLesson: Lesson = {
+    ...lesson,
+    pdfs: (lesson.pdfs || []).map(p => ({ ...p, lessonId: lesson.id })),
+    videos: (lesson.videos || []).map(v => ({ ...v, lessonId: lesson.id })),
+    audios: (lesson.audios || []).map(a => ({ ...a, lessonId: lesson.id })),
+    updatedAt: now,
+    approvalStatus: isSupervisor
+      ? lesson.approvalStatus || existingLesson?.approvalStatus || 'approved'
+      : existingLesson
+      ? existingLesson.approvalStatus
+      : requiresApproval
+      ? 'pending'
+      : 'approved',
+    submittedByUserId: isSupervisor
+      ? lesson.submittedByUserId ?? existingLesson?.submittedByUserId
+      : existingLesson
+      ? existingLesson.submittedByUserId
+      : requiresApproval
+      ? auth.user.id
+      : undefined,
+    submittedByEmail: isSupervisor
+      ? lesson.submittedByEmail ?? existingLesson?.submittedByEmail
+      : existingLesson
+      ? existingLesson.submittedByEmail
+      : requiresApproval
+      ? auth.user.email
+      : undefined,
+    submittedByName: isSupervisor
+      ? lesson.submittedByName ?? existingLesson?.submittedByName
+      : existingLesson
+      ? existingLesson.submittedByName
+      : requiresApproval
+      ? submitterName
+      : undefined,
+    submittedAt: isSupervisor
+      ? lesson.submittedAt ?? existingLesson?.submittedAt
+      : existingLesson
+      ? existingLesson.submittedAt
+      : requiresApproval
+      ? now
+      : undefined
+  };
+
+  let placed = false;
+  const nextSemesters = semesters.map(sem => ({
+    ...sem,
+    subjects: (sem.subjects || []).map(sub => {
+      const hasLesson = (sub.lessons || []).some(l => l.id === targetId);
+      if (hasLesson) {
+        placed = true;
+        return {
+          ...sub,
+          lessons: (sub.lessons || []).map(l => (l.id === targetId ? stampedLesson : l))
+        };
+      }
+      if (!placed && targetSubId && sub.id === targetSubId) {
+        placed = true;
+        return {
+          ...sub,
+          lessons: [...(sub.lessons || []), stampedLesson]
+        };
+      }
+      return sub;
+    })
+  }));
+
+  recordBackup('semesters', semesters);
+  semesters = nextSemesters;
+  savePersistedData();
+  const msg = !isSupervisor && requiresApproval
+    ? 'تم حفظ الدرس وملحقاته في قائمة انتظار تأكيد المشرف العام بنجاح ✅'
+    : 'تم حفظ تعديلات الدرس بنجاح ✅';
+  return res.json({ lesson: stampedLesson, semesters: filterVisibleSemesters(semesters, auth.user), message: msg });
 });
 
 // Platform Info & Student Researchers Routes
@@ -768,7 +880,7 @@ app.get('/api/platform-info', (_req: Request, res: Response) => {
   res.json({ platformInfo });
 });
 
-app.put('/api/platform-info', (req: Request, res: Response) => {
+const handleSavePlatformInfoRoute = (req: Request, res: Response) => {
   const auth = authenticateReq(req);
   if (!auth || !hasAnyStaffPermission(auth.user, ['manage_platform_settings', 'manage_researchers'])) {
     return res.status(403).json({ error: 'صلاحية تعديل إعدادات المنصة مخصصة للمشرفين والمساعدين المصرح لهم فقط' });
@@ -785,7 +897,10 @@ app.put('/api/platform-info', (req: Request, res: Response) => {
     return res.json({ platformInfo, message: 'تم تحديث بيانات ومعلومات المنصة بنجاح ✅' });
   }
   res.status(400).json({ error: 'بيانات غير صالحة' });
-});
+};
+
+app.put('/api/platform-info', handleSavePlatformInfoRoute);
+app.post('/api/platform-info', handleSavePlatformInfoRoute);
 
 // Backups List & Restore (Root Supervisors Only)
 app.get('/api/backups', (req: Request, res: Response) => {

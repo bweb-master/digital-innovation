@@ -283,7 +283,7 @@ const MainApp: React.FC = () => {
 
     try {
       const res = await fetch('/api/semesters', {
-        method: 'PUT',
+        method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ data: fullSemesters })
       });
@@ -308,11 +308,12 @@ const MainApp: React.FC = () => {
         cloudSynced: true,
         message: data.message || 'تم الحفظ في قاعدة البيانات بنجاح (سيظهر لجميع الزوار).'
       };
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
       return {
         success: true,
         cloudSynced: false,
-        message: 'تم الحفظ في متصفحك محلياً فقط (تعذر الوصول إلى خادم قاعدة البيانات).'
+        message: `تم الحفظ في متصفحك محلياً فقط (تعذر الوصول إلى خادم قاعدة البيانات)${detail}.`
       };
     }
   };
@@ -365,11 +366,56 @@ const MainApp: React.FC = () => {
       })
     }));
 
+    hasLocalCurriculumMutationRef.current = true;
+    semestersRef.current = updatedSemesters;
+    setSemesters(updatedSemesters);
+    try {
+      localStorage.setItem('sdi_semesters_backup', JSON.stringify(updatedSemesters));
+    } catch {}
+
     if (currentViewRef.current === 'lesson' && typeof window !== 'undefined') {
       const nextUrl = encodeURI(getLessonSharePath(stampedLesson));
       if (window.location.pathname !== nextUrl) {
         window.history.replaceState(null, '', nextUrl);
       }
+    }
+
+    // Use lightweight per-lesson endpoint first (~2 KB payload instead of full curriculum)
+    try {
+      const res = await fetch('/api/lessons/save', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          lesson: stampedLesson,
+          subjectId: stampedLesson.subjectId,
+          previousLessonId: targetId
+        })
+      });
+      if (res.status !== 404) {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            success: true,
+            cloudSynced: false,
+            error: data.error || 'تعذر المزامنة مع قاعدة البيانات',
+            message: `تم الحفظ مؤقتاً في المتصفح، لكن تعذر الحفظ في الخادم/D1: ${data.error || 'يرجى تسجيل الدخول بحساب مشرف أو مساعد'}`
+          };
+        }
+        if (Array.isArray(data.semesters) && data.semesters.length > 0) {
+          semestersRef.current = data.semesters;
+          setSemesters(data.semesters);
+          try {
+            localStorage.setItem('sdi_semesters_backup', JSON.stringify(data.semesters));
+          } catch {}
+        }
+        return {
+          success: true,
+          cloudSynced: true,
+          message: data.message || 'تم حفظ تعديلات الدرس في قاعدة البيانات بنجاح ✅'
+        };
+      }
+    } catch {
+      // Fall through to full curriculum save fallback
     }
 
     return await handleUpdateSemesters(updatedSemesters);
@@ -384,7 +430,7 @@ const MainApp: React.FC = () => {
 
     try {
       const res = await fetch('/api/platform-info', {
-        method: 'PUT',
+        method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ data: newInfo })
       });

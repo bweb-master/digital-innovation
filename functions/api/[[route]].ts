@@ -265,7 +265,10 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS lesson_comments (id TEXT PRIMARY KEY, lesson_id TEXT NOT NULL, user_id TEXT, user_name TEXT NOT NULL, user_role TEXT NOT NULL, content TEXT NOT NULL, rating INTEGER NOT NULL DEFAULT 5, created_at TEXT NOT NULL)`,
 ];
 
+let schemaInitialized = false;
+
 async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
+  if (schemaInitialized) return;
   for (const stmt of SCHEMA_STATEMENTS) {
     await db.prepare(stmt).run();
   }
@@ -326,7 +329,10 @@ async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
         .run();
     }
   }
+  schemaInitialized = true;
 }
+
+const SEMESTERS_CHUNK_SIZE = 300_000;
 
 async function getSemestersFromD1(db: D1Database): Promise<Semester[]> {
   const row = await db.prepare('SELECT value FROM platform_store WHERE key = ?').bind('semesters').first<{ value: string }>();
@@ -334,6 +340,25 @@ async function getSemestersFromD1(db: D1Database): Promise<Semester[]> {
   try {
     const parsed = JSON.parse(row.value);
     if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    if (parsed && typeof parsed === 'object' && parsed.__chunked === true && typeof parsed.count === 'number') {
+      const { results } = await db
+        .prepare(`SELECT key, value FROM platform_store WHERE key LIKE 'semesters_chunk_%'`)
+        .all<{ key: string; value: string }>();
+      const chunkMap = new Map<string, string>();
+      for (const r of results || []) {
+        chunkMap.set(r.key, r.value);
+      }
+      let joined = '';
+      for (let i = 0; i < parsed.count; i++) {
+        const part = chunkMap.get(`semesters_chunk_${i}`);
+        if (typeof part !== 'string') {
+          throw new Error(`Missing semesters chunk ${i}`);
+        }
+        joined += part;
+      }
+      const reassembled = JSON.parse(joined);
+      if (Array.isArray(reassembled) && reassembled.length > 0) return reassembled;
+    }
   } catch {}
   return JSON.parse(JSON.stringify(initialSemesters));
 }
@@ -353,31 +378,168 @@ async function saveSemestersToD1(db: D1Database, incoming: Semester[]): Promise<
     });
   }
 
-  // Auto-backup previous state before overwriting
-  await db
-    .prepare('INSERT INTO platform_backups (entity_key, snapshot, created_at) VALUES (?, ?, ?)')
-    .bind('semesters', JSON.stringify(current), now)
-    .run();
+  // Auto-backup previous state safely (never fail primary save if backup row exceeds D1 row limit)
+  try {
+    const currentJson = JSON.stringify(current);
+    if (currentJson.length <= SEMESTERS_CHUNK_SIZE) {
+      await db
+        .prepare('INSERT INTO platform_backups (entity_key, snapshot, created_at) VALUES (?, ?, ?)')
+        .bind('semesters', currentJson, now)
+        .run();
 
-  // Keep latest 25 backups for semesters
-  await db
-    .prepare(
-      `DELETE FROM platform_backups WHERE entity_key = ? AND id NOT IN (
-        SELECT id FROM platform_backups WHERE entity_key = ? ORDER BY id DESC LIMIT 25
-      )`
-    )
-    .bind('semesters', 'semesters')
-    .run();
+      await db
+        .prepare(
+          `DELETE FROM platform_backups WHERE entity_key = ? AND id NOT IN (
+            SELECT id FROM platform_backups WHERE entity_key = ? ORDER BY id DESC LIMIT 25
+          )`
+        )
+        .bind('semesters', 'semesters')
+        .run();
+    }
+  } catch {}
 
-  await db
-    .prepare(
-      `INSERT INTO platform_store (key, value, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-    )
-    .bind('semesters', JSON.stringify(fullSemesters), now)
-    .run();
+  const serialized = JSON.stringify(fullSemesters);
+  if (serialized.length <= SEMESTERS_CHUNK_SIZE) {
+    await db
+      .prepare(
+        `INSERT INTO platform_store (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .bind('semesters', serialized, now)
+      .run();
+    try {
+      await db.prepare(`DELETE FROM platform_store WHERE key LIKE 'semesters_chunk_%'`).run();
+    } catch {}
+  } else {
+    const chunks: string[] = [];
+    for (let offset = 0; offset < serialized.length; offset += SEMESTERS_CHUNK_SIZE) {
+      chunks.push(serialized.slice(offset, offset + SEMESTERS_CHUNK_SIZE));
+    }
+    for (let i = 0; i < chunks.length; i++) {
+      await db
+        .prepare(
+          `INSERT INTO platform_store (key, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+        )
+        .bind(`semesters_chunk_${i}`, chunks[i], now)
+        .run();
+    }
+    await db
+      .prepare(
+        `INSERT INTO platform_store (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .bind('semesters', JSON.stringify({ __chunked: true, count: chunks.length }), now)
+      .run();
+    try {
+      const { results } = await db
+        .prepare(`SELECT key FROM platform_store WHERE key LIKE 'semesters_chunk_%'`)
+        .all<{ key: string }>();
+      for (const r of results || []) {
+        const idx = Number(r.key.replace('semesters_chunk_', ''));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= chunks.length) {
+          await db.prepare('DELETE FROM platform_store WHERE key = ?').bind(r.key).run();
+        }
+      }
+    } catch {}
+  }
 
   return fullSemesters;
+}
+
+function applySingleLessonSaveWithRBAC(
+  current: Semester[],
+  lessonInput: Lesson,
+  authUser: User,
+  subjectId?: string,
+  previousLessonId?: string
+): { updated: Semester[]; savedLesson: Lesson } {
+  const targetId = previousLessonId || lessonInput.id;
+  const targetSubId = subjectId || lessonInput.subjectId;
+  const now = new Date().toISOString();
+  const isSupervisor = isSupervisorUser(authUser);
+  const requiresApproval = !isSupervisor && normalizePublishMode(authUser.publishMode) === 'requires_approval';
+  const submitterName = `${authUser.firstName} ${authUser.lastName}`.trim();
+
+  let existingLesson: Lesson | undefined;
+  for (const sem of current) {
+    for (const sub of sem.subjects || []) {
+      const found = (sub.lessons || []).find((l) => l.id === targetId || l.id === lessonInput.id);
+      if (found) {
+        existingLesson = found;
+        break;
+      }
+    }
+    if (existingLesson) break;
+  }
+
+  const stampedLesson: Lesson = {
+    ...lessonInput,
+    pdfs: (lessonInput.pdfs || []).map((p) => ({ ...p, lessonId: lessonInput.id })),
+    videos: (lessonInput.videos || []).map((v) => ({ ...v, lessonId: lessonInput.id })),
+    audios: (lessonInput.audios || []).map((a) => ({ ...a, lessonId: lessonInput.id })),
+    updatedAt: now,
+    approvalStatus: isSupervisor
+      ? lessonInput.approvalStatus || existingLesson?.approvalStatus || 'approved'
+      : existingLesson
+      ? existingLesson.approvalStatus
+      : requiresApproval
+      ? 'pending'
+      : 'approved',
+    submittedByUserId: isSupervisor
+      ? lessonInput.submittedByUserId ?? existingLesson?.submittedByUserId
+      : existingLesson
+      ? existingLesson.submittedByUserId
+      : requiresApproval
+      ? authUser.id
+      : undefined,
+    submittedByEmail: isSupervisor
+      ? lessonInput.submittedByEmail ?? existingLesson?.submittedByEmail
+      : existingLesson
+      ? existingLesson.submittedByEmail
+      : requiresApproval
+      ? authUser.email
+      : undefined,
+    submittedByName: isSupervisor
+      ? lessonInput.submittedByName ?? existingLesson?.submittedByName
+      : existingLesson
+      ? existingLesson.submittedByName
+      : requiresApproval
+      ? submitterName
+      : undefined,
+    submittedAt: isSupervisor
+      ? lessonInput.submittedAt ?? existingLesson?.submittedAt
+      : existingLesson
+      ? existingLesson.submittedAt
+      : requiresApproval
+      ? now
+      : undefined,
+  };
+
+  let placed = false;
+  const updated = current.map((sem) => ({
+    ...sem,
+    subjects: (sem.subjects || []).map((sub) => {
+      const hasLesson = (sub.lessons || []).some((l) => l.id === targetId);
+      if (hasLesson) {
+        placed = true;
+        return {
+          ...sub,
+          lessons: (sub.lessons || []).map((l) => (l.id === targetId ? stampedLesson : l)),
+        };
+      }
+      if (!placed && targetSubId && sub.id === targetSubId) {
+        placed = true;
+        return {
+          ...sub,
+          lessons: [...(sub.lessons || []), stampedLesson],
+        };
+      }
+      return sub;
+    }),
+  }));
+
+  return { updated, savedLesson: stampedLesson };
 }
 
 async function getPlatformInfoFromD1(db: D1Database): Promise<PlatformInfo> {
@@ -462,6 +624,15 @@ async function readJsonBody<T = Record<string, unknown>>(request: Request): Prom
 }
 
 export async function onRequest(context: PagesContext): Promise<Response> {
+  try {
+    return await handleApiRequest(context);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || 'Unexpected error');
+    return jsonResponse({ error: `خطأ داخلي في خادم قاعدة البيانات: ${msg}` }, 500);
+  }
+}
+
+async function handleApiRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context;
   const url = new URL(request.url);
   const pathname = url.pathname;
@@ -896,7 +1067,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return jsonResponse({ semesters: filterVisibleSemesters(semesters, auth?.user) });
   }
 
-  if (pathname === '/api/semesters' && method === 'PUT') {
+  if (pathname === '/api/semesters' && (method === 'PUT' || method === 'POST')) {
     const auth = await authenticateRequest(request, db);
     if (!auth || !hasAnyStaffPermission(auth.user, ['edit_curriculum', 'add_subject_or_activity', 'manage_media', 'manage_pdfs', 'manage_quizzes'])) {
       return jsonResponse({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المصرح لهم فقط' }, 403);
@@ -908,10 +1079,38 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const current = await getSemestersFromD1(db);
     const sanitizedIncoming = mergeSemestersWithRBAC(current, body.data, auth.user);
     const saved = await saveSemestersToD1(db, sanitizedIncoming);
-    const msg = !isSupervisorUser(auth.user) && auth.user.publishMode === 'requires_approval'
+    const msg = !isSupervisorUser(auth.user) && normalizePublishMode(auth.user.publishMode) === 'requires_approval'
       ? 'تم حفظ الإضافة في قائمة انتظار تأكيد المشرف العام بنجاح ✅'
       : 'تم حفظ التعديلات في قاعدة بيانات Cloudflare D1 مع نسخة احتياطية تلقائية ✅';
     return jsonResponse({ semesters: filterVisibleSemesters(saved, auth.user), message: msg });
+  }
+
+  if (pathname === '/api/lessons/save' && method === 'POST') {
+    const auth = await authenticateRequest(request, db);
+    if (!auth || !hasAnyStaffPermission(auth.user, ['edit_curriculum', 'add_subject_or_activity', 'manage_media', 'manage_pdfs', 'manage_quizzes'])) {
+      return jsonResponse({ error: 'صلاحية التعديل مخصصة للمشرفين والمساعدين المصرح لهم فقط' }, 403);
+    }
+    const body = await readJsonBody<{ lesson?: Lesson; subjectId?: string; previousLessonId?: string }>(request);
+    if (!body || !body.lesson || !body.lesson.id) {
+      return jsonResponse({ error: 'بيانات الدرس غير مكتملة' }, 400);
+    }
+    const current = await getSemestersFromD1(db);
+    const { updated, savedLesson } = applySingleLessonSaveWithRBAC(
+      current,
+      body.lesson,
+      auth.user,
+      body.subjectId,
+      body.previousLessonId
+    );
+    const saved = await saveSemestersToD1(db, updated);
+    const msg = !isSupervisorUser(auth.user) && normalizePublishMode(auth.user.publishMode) === 'requires_approval'
+      ? 'تم حفظ الدرس وملحقاته في قائمة انتظار تأكيد المشرف العام بنجاح ✅'
+      : 'تم حفظ تعديلات الدرس في قاعدة بيانات Cloudflare D1 بنجاح ✅';
+    return jsonResponse({
+      lesson: savedLesson,
+      semesters: filterVisibleSemesters(saved, auth.user),
+      message: msg,
+    });
   }
 
   // 9. Platform Info & Researchers
@@ -920,7 +1119,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return jsonResponse({ platformInfo });
   }
 
-  if (pathname === '/api/platform-info' && method === 'PUT') {
+  if (pathname === '/api/platform-info' && (method === 'PUT' || method === 'POST')) {
     const auth = await authenticateRequest(request, db);
     if (!auth || !hasAnyStaffPermission(auth.user, ['manage_platform_settings', 'manage_researchers'])) {
       return jsonResponse({ error: 'صلاحية تعديل إعدادات المنصة مخصصة للمشرفين والمساعدين المصرح لهم فقط' }, 403);
