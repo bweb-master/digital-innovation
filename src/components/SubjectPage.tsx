@@ -52,8 +52,8 @@ interface SubjectPageProps {
   onBack: () => void;
   onBackToSemester?: () => void;
   onSelectLesson: (lesson: Lesson) => void;
-  onUpdateLesson?: (newLesson: Lesson, previousLessonId?: string) => Promise<void>;
-  onUpdateSemesters?: (newSemesters: Semester[]) => Promise<void>;
+  onUpdateLesson?: (newLesson: Lesson, previousLessonId?: string) => Promise<any>;
+  onUpdateSemesters?: (newSemesters: Semester[]) => Promise<any>;
 }
 
 export const SubjectPage: React.FC<SubjectPageProps> = ({
@@ -173,14 +173,18 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
 
     // Update local lessons
     setCurrentLessons(prev => prev.map(l => l.id === editingLesson.id ? updatedLesson : l));
-    subject.lessons = subject.lessons.map(l => l.id === editingLesson.id ? updatedLesson : l);
 
+    let res: any = null;
     if (onUpdateLesson) {
-      await onUpdateLesson(updatedLesson, idChanged ? editingLesson.id : undefined);
+      res = await onUpdateLesson(updatedLesson, idChanged ? editingLesson.id : undefined);
     }
 
     setEditingLesson(null);
-    showToast('تم تحديث بطاقة الدرس والصورة بنجاح');
+    if (res && res.cloudSynced === false) {
+      showToast(res.message || 'تعذر حفظ التعديلات في قاعدة البيانات');
+    } else {
+      showToast('تم تحديث بطاقة الدرس والصورة بنجاح');
+    }
   };
 
   const handleSaveSubject = async (e: React.FormEvent) => {
@@ -200,24 +204,23 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
     };
 
     setCurrentSubject(updatedSub);
-    subject.title = updatedSub.title;
-    subject.code = updatedSub.code;
-    subject.description = updatedSub.description;
-    subject.professor = updatedSub.professor;
-    subject.professorTitle = updatedSub.professorTitle;
-    subject.image = updatedSub.image;
 
+    let res: any = null;
     if (onUpdateSemesters) {
       const baseSemesters = allSemesters && allSemesters.length >= 4 ? allSemesters : [semester];
       const updatedSemesters = baseSemesters.map(sem => sem.id === semester.id ? {
         ...sem,
         subjects: sem.subjects.map(s => s.id === updatedSub.id ? updatedSub : s)
       } : sem);
-      await onUpdateSemesters(updatedSemesters);
+      res = await onUpdateSemesters(updatedSemesters);
     }
 
     setIsEditSubjectOpen(false);
-    showToast('تم تحديث بيانات المادة والأستاذ المشرف بنجاح');
+    if (res && res.cloudSynced === false) {
+      showToast(res.message || 'تعذر حفظ التعديلات في قاعدة البيانات');
+    } else {
+      showToast('تم تحديث بيانات المادة والأستاذ المشرف بنجاح');
+    }
   };
 
   const handleCreateNewLesson = async (e: React.FormEvent) => {
@@ -254,17 +257,17 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
       quiz: [],
       approvalStatus: requiresSupervisorApproval ? 'pending' : 'approved',
       submittedByUserId: requiresSupervisorApproval && user ? user.id : undefined,
+      submittedByEmail: requiresSupervisorApproval && user ? user.email : undefined,
       submittedByName: requiresSupervisorApproval && user ? `${user.firstName} ${user.lastName}`.trim() : undefined,
       submittedAt: requiresSupervisorApproval ? now : undefined
     };
 
     const updatedLessons = [...currentLessons, newLes];
     setCurrentLessons(updatedLessons);
-    currentSubject.lessons = updatedLessons;
-    subject.lessons = updatedLessons;
 
+    let res: any = null;
     if (onUpdateLesson) {
-      await onUpdateLesson(newLes);
+      res = await onUpdateLesson(newLes);
     }
 
     setNewLesTitle('');
@@ -273,11 +276,15 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
     setNewLesSummary('');
     setNewLesResearcher('');
     setIsAddLessonOpen(false);
-    showToast(
-      requiresSupervisorApproval
-        ? 'تمت إضافة الدرس وإرساله إلى قائمة انتظار تأكيد المشرف العام'
-        : 'تمت إضافة المحور/الدرس الجديد بنجاح'
-    );
+    if (res && res.cloudSynced === false) {
+      showToast(res.message || 'تعذر حفظ الدرس في قاعدة البيانات');
+    } else {
+      showToast(
+        requiresSupervisorApproval
+          ? 'تمت إضافة الدرس وإرساله إلى قائمة انتظار تأكيد المشرف العام'
+          : 'تمت إضافة المحور/الدرس الجديد بنجاح'
+      );
+    }
   };
 
   const handleConfirmDeleteLesson = async () => {
@@ -285,20 +292,23 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
     const lesId = lessonToDelete.id;
     const filtered = currentLessons.filter(l => l.id !== lesId);
     setCurrentLessons(filtered);
-    currentSubject.lessons = filtered;
-    subject.lessons = filtered;
 
+    let res: any = null;
     if (onUpdateSemesters) {
       const baseSemesters = allSemesters && allSemesters.length >= 4 ? allSemesters : [semester];
       const updatedSemesters = baseSemesters.map(sem => sem.id === semester.id ? {
         ...sem,
         subjects: sem.subjects.map(s => s.id === currentSubject.id ? { ...s, lessons: filtered } : s)
       } : sem);
-      await onUpdateSemesters(updatedSemesters);
+      res = await onUpdateSemesters(updatedSemesters);
     }
 
     setLessonToDelete(null);
-    showToast('تم حذف الدرس بنجاح');
+    if (res && res.cloudSynced === false) {
+      showToast(res.message || 'تعذر حذف الدرس في قاعدة البيانات');
+    } else {
+      showToast('تم حذف الدرس بنجاح');
+    }
   };
 
   const totalLessons = currentLessons.length;
@@ -307,7 +317,7 @@ export const SubjectPage: React.FC<SubjectPageProps> = ({
   let totalAudios = 0;
   let completedCount = 0;
 
-  subject.lessons.forEach(l => {
+  currentLessons.forEach(l => {
     totalPdfs += l.pdfs.length;
     totalVideos += l.videos.length;
     totalAudios += (l.audios ? l.audios.length : 0);

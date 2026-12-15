@@ -74,8 +74,8 @@ interface LessonPageProps {
   onSelectLesson: (lesson: Lesson) => void;
   onOpenPdf: (pdf: PDFDocument) => void;
   onOpenVideo: (video: VideoItem) => void;
-  onUpdateLesson?: (updatedLesson: Lesson, previousLessonId?: string) => Promise<void>;
-  onUpdateSemesters?: (newSemesters: Semester[]) => Promise<void>;
+  onUpdateLesson?: (updatedLesson: Lesson, previousLessonId?: string) => Promise<any>;
+  onUpdateSemesters?: (newSemesters: Semester[]) => Promise<any>;
   allSemesters?: Semester[];
 }
 
@@ -117,14 +117,19 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   const [showMobileCornerMenu, setShowMobileCornerMenu] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [isSavingNote, setIsSavingNote] = useState(false);
+  const pendingSaveCountRef = React.useRef(0);
 
   useEffect(() => {
-    setCurrentLesson(lesson);
+    if (pendingSaveCountRef.current === 0) {
+      setCurrentLesson(lesson);
+    }
     setShowMobileCornerMenu(false);
   }, [lesson]);
 
   useEffect(() => {
-    setCurrentSubject(subject);
+    if (pendingSaveCountRef.current === 0) {
+      setCurrentSubject(subject);
+    }
   }, [subject]);
 
   useEffect(() => {
@@ -132,17 +137,44 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   }, [currentLesson.id, progress?.lessonNotes?.[currentLesson.id]?.text]);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const showToast = (msg: string) => {
+  const [toastType, setToastType] = useState<'success' | 'error'>('success');
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToastType(type);
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    setTimeout(() => setToastMessage(null), 4000);
   };
 
   const saveUpdatedLesson = async (updated: Lesson, msg?: string, previousLessonId?: string) => {
-    setCurrentLesson(updated);
-    if (onUpdateLesson) {
-      await onUpdateLesson(updated, previousLessonId);
+    const stamped: Lesson = {
+      ...updated,
+      pdfs: (updated.pdfs || []).map(p => ({ ...p, lessonId: updated.id })),
+      videos: (updated.videos || []).map(v => ({ ...v, lessonId: updated.id })),
+      audios: (updated.audios || []).map(a => ({ ...a, lessonId: updated.id })),
+      updatedAt: new Date().toISOString()
+    };
+    const matchId = previousLessonId || stamped.id;
+    pendingSaveCountRef.current += 1;
+    setCurrentLesson(stamped);
+    setCurrentSubject(prev => ({
+      ...prev,
+      lessons: prev.lessons.some(l => l.id === matchId)
+        ? prev.lessons.map(l => (l.id === matchId ? stamped : l))
+        : [...prev.lessons, stamped]
+    }));
+
+    try {
+      if (onUpdateLesson) {
+        const res = await onUpdateLesson(stamped, previousLessonId);
+        if (res && res.cloudSynced === false) {
+          showToast(res.message || 'تعذر حفظ التعديلات في قاعدة البيانات، يرجى التأكد من تسجيل الدخول.', 'error');
+          return res;
+        }
+      }
+      if (msg) showToast(msg, 'success');
+      return { success: true, cloudSynced: true };
+    } finally {
+      pendingSaveCountRef.current = Math.max(0, pendingSaveCountRef.current - 1);
     }
-    if (msg) showToast(msg);
   };
 
   // Header & Thumbnail State
@@ -510,8 +542,8 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   const handleOpenAddPdf = () => {
     setEditingPdfId(null);
     setPdfDocTitle('');
-    setPdfDocUrl('/sample.pdf');
-    setPdfDocAuthor(subject.professor || '');
+    setPdfDocUrl('');
+    setPdfDocAuthor(currentSubject.professor || '');
     setPdfDocSize('2.5 MB');
     setPdfModalOpen(true);
   };
@@ -956,21 +988,21 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   const [commentRating, setCommentRating] = useState(5);
   const [commentSubmitting, setCommentSubmitting] = useState(false);
 
-  const isCompleted = lesson && progress?.completedLessonIds.includes(lesson.id);
+  const isCompleted = Boolean(currentLesson && progress?.completedLessonIds.includes(currentLesson.id));
 
   // Current lesson index in subject
-  const currentIndex = subject.lessons.findIndex(l => l.id === lesson.id);
-  const prevLesson = currentIndex > 0 ? subject.lessons[currentIndex - 1] : null;
-  const nextLesson = currentIndex < subject.lessons.length - 1 ? subject.lessons[currentIndex + 1] : null;
+  const currentIndex = currentSubject.lessons.findIndex(l => l.id === currentLesson.id);
+  const prevLesson = currentIndex > 0 ? currentSubject.lessons[currentIndex - 1] : null;
+  const nextLesson = currentIndex < currentSubject.lessons.length - 1 ? currentSubject.lessons[currentIndex + 1] : null;
 
   // Record lesson visit in user/guest progress
   useEffect(() => {
-    if (lesson?.id && subject?.id) {
-      recordLessonVisited(lesson.id, subject.id);
+    if (currentLesson?.id && currentSubject?.id) {
+      recordLessonVisited(currentLesson.id, currentSubject.id);
     }
-  }, [lesson?.id, subject?.id, recordLessonVisited]);
+  }, [currentLesson?.id, currentSubject?.id, recordLessonVisited]);
 
-  // Initialize accordions
+  // Initialize accordions only when switching to a different lesson
   useEffect(() => {
     if (lesson?.sections) {
       const initial: Record<string, boolean> = {};
@@ -979,9 +1011,9 @@ export const LessonPage: React.FC<LessonPageProps> = ({
       });
       setOpenSections(initial);
     }
-  }, [lesson]);
+  }, [lesson?.id]);
 
-  // Fetch comments
+  // Fetch comments only when lesson.id changes
   useEffect(() => {
     fetch(`/api/lessons/${lesson.id}/comments`)
       .then(res => res.json())
@@ -989,14 +1021,14 @@ export const LessonPage: React.FC<LessonPageProps> = ({
         if (data.comments) setComments(data.comments);
       })
       .catch(() => {});
-  }, [lesson]);
+  }, [lesson.id]);
 
   const toggleSection = (id: string) => {
     setOpenSections(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
   const handleToggleComplete = async () => {
-    await toggleLessonCompleted(lesson.id, subject.id);
+    await toggleLessonCompleted(currentLesson.id, currentSubject.id);
     if (!isCompleted) {
       confetti({
         particleCount: 80,
@@ -1012,19 +1044,19 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   };
 
   const handleQuizSubmit = async () => {
-    if (!lesson.quiz || lesson.quiz.length === 0) return;
+    if (!currentLesson.quiz || currentLesson.quiz.length === 0) return;
 
     let correctCount = 0;
-    lesson.quiz.forEach(q => {
+    currentLesson.quiz.forEach(q => {
       if (selectedAnswers[q.id] === q.correctAnswer) {
         correctCount++;
       }
     });
 
-    const scorePercentage = Math.round((correctCount / lesson.quiz.length) * 100);
+    const scorePercentage = Math.round((correctCount / currentLesson.quiz.length) * 100);
     setQuizScore(scorePercentage);
     setQuizSubmitted(true);
-    await submitQuizScore(lesson.id, scorePercentage);
+    await submitQuizScore(currentLesson.id, scorePercentage);
 
     if (scorePercentage >= 60) {
       confetti({
@@ -1291,7 +1323,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
             }`}
           >
             <Headphones className="w-4 h-4" />
-            <span>المحاضرات الصوتية ({lesson.audios ? lesson.audios.length : 0})</span>
+            <span>المحاضرات الصوتية ({currentLesson.audios ? currentLesson.audios.length : 0})</span>
           </button>
 
           {/* Video Lectures Tab */}
@@ -1304,7 +1336,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
             }`}
           >
             <Video className="w-4 h-4" />
-            <span>المحاضرات المرئية ({lesson.videos.length})</span>
+            <span>المحاضرات المرئية ({currentLesson.videos.length})</span>
           </button>
 
           <button
@@ -1316,7 +1348,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>ملفات PDF ({lesson.pdfs.length})</span>
+            <span>ملفات PDF ({currentLesson.pdfs.length})</span>
           </button>
 
           {((currentLesson.quiz && currentLesson.quiz.length > 0) || canEditCurriculum || canManageQuizzes) && (
@@ -3364,8 +3396,14 @@ export const LessonPage: React.FC<LessonPageProps> = ({
         onClose={() => setDeleteConfirm(null)}
       />
       {toastMessage && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-5 py-2.5 rounded-2xl shadow-2xl border border-amber-500/40 text-xs font-bold flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+        <div
+          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl shadow-2xl border text-xs font-bold flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 ${
+            toastType === 'error'
+              ? 'bg-rose-950 text-rose-100 border-rose-500/60'
+              : 'bg-slate-900 text-white border-amber-500/40'
+          }`}
+        >
+          <CheckCircle2 className={`w-4 h-4 shrink-0 ${toastType === 'error' ? 'text-rose-400' : 'text-emerald-400'}`} />
           <span>{toastMessage}</span>
         </div>
       )}

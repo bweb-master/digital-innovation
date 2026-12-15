@@ -70,6 +70,7 @@ const MainApp: React.FC = () => {
   const { t, isRtl } = useLanguage();
   const {
     user,
+    authToken,
     isAdmin,
     canManagePlatformSettings,
     hasAnyAdminPermission,
@@ -140,31 +141,59 @@ const MainApp: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  // Refs to avoid stale closures during sequential updates and initial async fetches
+  const semestersRef = useRef<Semester[]>(semesters);
+  semestersRef.current = semesters;
+  const hasLocalCurriculumMutationRef = useRef(false);
+  const initialRouteResolvedRef = useRef(false);
+  const currentViewRef = useRef(currentView);
+  currentViewRef.current = currentView;
+
   // Fetch live semesters & platform info from backend / Cloudflare D1 with static JSON fallback
   useEffect(() => {
-    // 1. Live backend fetch with static json fallback for Cloudflare Pages / Offline
-    fetch('/api/semesters')
+    let cancelled = false;
+    const headers: Record<string, string> = {};
+    if (authToken) {
+      headers['Authorization'] = `Bearer ${authToken}`;
+    }
+    const mutationCountAtStart = hasLocalCurriculumMutationRef.current;
+
+    fetch('/api/semesters', { headers })
       .then(res => {
         if (!res.ok) throw new Error('API not reachable');
         return res.json();
       })
       .then(data => {
+        if (cancelled) return;
+        if (hasLocalCurriculumMutationRef.current && !mutationCountAtStart) return;
         if (data.semesters && data.semesters.length > 0) {
+          semestersRef.current = data.semesters;
+          if (!hasLocalCurriculumMutationRef.current) {
+            initialRouteResolvedRef.current = false;
+          }
           setSemesters(data.semesters);
         }
       })
       .catch(() => {
+        if (cancelled || hasLocalCurriculumMutationRef.current) return;
         // Fallback for static hosts (Cloudflare Pages, Netlify)
         fetch('/data/curriculum.json')
           .then(res => res.json())
           .then(data => {
-            if (Array.isArray(data) && data.length > 0) {
+            if (!cancelled && !hasLocalCurriculumMutationRef.current && Array.isArray(data) && data.length > 0) {
+              semestersRef.current = data;
               setSemesters(data);
             }
           })
           .catch(() => {});
       });
 
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken]);
+
+  useEffect(() => {
     fetch('/api/platform-info')
       .then(res => {
         if (!res.ok) throw new Error('API not reachable');
@@ -191,22 +220,22 @@ const MainApp: React.FC = () => {
   const visibleSemesters = useMemo<Semester[]>(() => {
     if (isAdmin) return semesters;
     const currentEmail = user?.email?.toLowerCase();
+    const currentUserId = user?.id;
+    const isOwnPending = (item: { approvalStatus?: string; submittedByUserId?: string; submittedByEmail?: string }) => {
+      if (item.approvalStatus !== 'pending') return true;
+      if (currentUserId && item.submittedByUserId === currentUserId) return true;
+      return Boolean(currentEmail && item.submittedByEmail?.toLowerCase() === currentEmail);
+    };
     return semesters.map(sem => ({
       ...sem,
       subjects: sem.subjects
-        .filter(sub => {
-          if (sub.approvalStatus !== 'pending') return true;
-          return Boolean(currentEmail && sub.submittedByEmail?.toLowerCase() === currentEmail);
-        })
+        .filter(isOwnPending)
         .map(sub => ({
           ...sub,
-          lessons: sub.lessons.filter(les => {
-            if (les.approvalStatus !== 'pending') return true;
-            return Boolean(currentEmail && les.submittedByEmail?.toLowerCase() === currentEmail);
-          })
+          lessons: sub.lessons.filter(isOwnPending)
         }))
     }));
-  }, [semesters, isAdmin, user?.email]);
+  }, [semesters, isAdmin, user?.id, user?.email]);
 
   // Live platform statistics derived directly from visible curriculum data
   const stats = useMemo(() => {
@@ -234,16 +263,19 @@ const MainApp: React.FC = () => {
 
   // Update Semesters Handler (for admin / supervisor) - Saves to Cloudflare D1 / Local Server + local backup
   const handleUpdateSemesters = async (newSemesters: Semester[]): Promise<any> => {
+    hasLocalCurriculumMutationRef.current = true;
+    const latestSemesters = semestersRef.current;
     let fullSemesters = newSemesters;
     if (newSemesters.length < 4) {
       fullSemesters = initialSemesters.map(baseSem => {
         const updatedOne = newSemesters.find(s => s.id === baseSem.id);
         if (updatedOne) return updatedOne;
-        const currentOne = semesters.find(s => s.id === baseSem.id);
+        const currentOne = latestSemesters.find(s => s.id === baseSem.id);
         return currentOne || baseSem;
       });
     }
 
+    semestersRef.current = fullSemesters;
     setSemesters(fullSemesters);
     try {
       localStorage.setItem('sdi_semesters_backup', JSON.stringify(fullSemesters));
@@ -264,8 +296,12 @@ const MainApp: React.FC = () => {
           message: `تم الحفظ مؤقتاً في المتصفح، لكن تعذر الحفظ في الخادم/D1: ${data.error || 'يرجى تسجيل الدخول بحساب مشرف أو مساعد'}`
         };
       }
-      if (Array.isArray(data.semesters)) {
+      if (Array.isArray(data.semesters) && data.semesters.length > 0) {
+        semestersRef.current = data.semesters;
         setSemesters(data.semesters);
+        try {
+          localStorage.setItem('sdi_semesters_backup', JSON.stringify(data.semesters));
+        } catch {}
       }
       return {
         success: true,
@@ -282,7 +318,7 @@ const MainApp: React.FC = () => {
   };
 
   // Direct lesson updater ensuring state persistence across views and backend
-  const handleUpdateLesson = async (updatedLesson: Lesson, previousLessonId?: string) => {
+  const handleUpdateLesson = async (updatedLesson: Lesson, previousLessonId?: string): Promise<any> => {
     const targetId = previousLessonId || updatedLesson.id;
     const stampedLesson: Lesson = {
       ...updatedLesson,
@@ -291,8 +327,31 @@ const MainApp: React.FC = () => {
       audios: (updatedLesson.audios || []).map(a => ({ ...a, lessonId: updatedLesson.id })),
       updatedAt: new Date().toISOString()
     };
-    setSelectedLesson(stampedLesson);
-    const updatedSemesters = semesters.map(sem => ({
+
+    if (currentViewRef.current === 'lesson') {
+      setSelectedLesson(prev => {
+        if (!prev) return stampedLesson;
+        return prev.id === targetId || prev.id === stampedLesson.id ? stampedLesson : prev;
+      });
+    }
+
+    const syncSubjectLessons = (prev: Subject | null): Subject | null => {
+      if (!prev) return prev;
+      const exists = prev.lessons.some(l => l.id === targetId);
+      if (!exists && prev.id !== stampedLesson.subjectId) return prev;
+      return {
+        ...prev,
+        lessons: exists
+          ? prev.lessons.map(l => (l.id === targetId ? stampedLesson : l))
+          : [...prev.lessons, stampedLesson]
+      };
+    };
+
+    setSelectedSubject(syncSubjectLessons);
+    setLessonContextSubject(syncSubjectLessons);
+
+    const latestSemesters = semestersRef.current;
+    const updatedSemesters = latestSemesters.map(sem => ({
       ...sem,
       subjects: sem.subjects.map(sub => {
         const exists = sub.lessons.some(l => l.id === targetId);
@@ -305,40 +364,15 @@ const MainApp: React.FC = () => {
         };
       })
     }));
-    await handleUpdateSemesters(updatedSemesters);
 
-    setSelectedSubject(prev => {
-      if (!prev) return prev;
-      const exists = prev.lessons.some(l => l.id === targetId);
-      if (!exists && prev.id !== stampedLesson.subjectId) return prev;
-      return {
-        ...prev,
-        lessons: exists
-          ? prev.lessons.map(l => (l.id === targetId ? stampedLesson : l))
-          : [...prev.lessons, stampedLesson]
-      };
-    });
-
-    setLessonContextSubject(prev => {
-      if (!prev) return prev;
-      const exists = prev.lessons.some(l => l.id === targetId);
-      if (!exists && prev.id !== stampedLesson.subjectId) return prev;
-      return {
-        ...prev,
-        lessons: exists
-          ? prev.lessons.map(l => (l.id === targetId ? stampedLesson : l))
-          : [...prev.lessons, stampedLesson]
-      };
-    });
-
-    if (
-      currentView === 'lesson' &&
-      previousLessonId &&
-      previousLessonId !== stampedLesson.id &&
-      typeof window !== 'undefined'
-    ) {
-      window.history.replaceState(null, '', encodeURI(getLessonSharePath(stampedLesson)));
+    if (currentViewRef.current === 'lesson' && typeof window !== 'undefined') {
+      const nextUrl = encodeURI(getLessonSharePath(stampedLesson));
+      if (window.location.pathname !== nextUrl) {
+        window.history.replaceState(null, '', nextUrl);
+      }
     }
+
+    return await handleUpdateSemesters(updatedSemesters);
   };
 
   // Update Platform Info & Supervisor Handler - Saves to Cloudflare D1 / Local Server
@@ -562,15 +596,61 @@ const MainApp: React.FC = () => {
     }
   };
 
-  // URL router listener on mount & back/forward navigation
+  // Initial URL route resolution & popstate listener (without clobbering active in-page lesson/subject edits)
   useEffect(() => {
-    resolveCurrentUrlRoute(visibleSemesters);
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    if (!initialRouteResolvedRef.current || pathname.startsWith('/lesson/') || pathname.startsWith('/subject/')) {
+      // Only auto-resolve from URL on boot OR when not already inside a specific active lesson/subject view
+      if (!initialRouteResolvedRef.current) {
+        resolveCurrentUrlRoute(visibleSemesters);
+        initialRouteResolvedRef.current = true;
+      }
+    }
+    if (pathname.toLowerCase().replace(/\/+$/, '') === '/admin-dashboard') {
+      resolveCurrentUrlRoute(visibleSemesters);
+    }
     const onPopState = () => {
       resolveCurrentUrlRoute(visibleSemesters);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [visibleSemesters, user, hasAnyAdminPermission]);
+
+  // Keep selectedSubject, lessonContextSubject, and selectedLesson synchronized by exact ID when semesters updates
+  useEffect(() => {
+    if (visibleSemesters.length === 0) return;
+
+    if (selectedSubject) {
+      const targetSubId = selectedSubject.id;
+      for (const sem of visibleSemesters) {
+        const freshSub: Subject | undefined = sem.subjects.find(s => s.id === targetSubId);
+        if (freshSub && freshSub !== selectedSubject) {
+          setSelectedSubject(freshSub);
+          break;
+        }
+      }
+    }
+
+    if (lessonContextSubject) {
+      const targetCtxSubId = lessonContextSubject.id;
+      const targetLesId = selectedLesson?.id;
+      for (const sem of visibleSemesters) {
+        const freshCtxSub: Subject | undefined = sem.subjects.find(s => s.id === targetCtxSubId);
+        if (freshCtxSub) {
+          if (freshCtxSub !== lessonContextSubject) {
+            setLessonContextSubject(freshCtxSub);
+          }
+          if (targetLesId && selectedLesson) {
+            const freshLes: Lesson | undefined = freshCtxSub.lessons.find(l => l.id === targetLesId);
+            if (freshLes && freshLes !== selectedLesson) {
+              setSelectedLesson(freshLes);
+            }
+          }
+          break;
+        }
+      }
+    }
+  }, [visibleSemesters]);
 
   // Intro Video Modal
   const handleOpenIntroVideo = () => {

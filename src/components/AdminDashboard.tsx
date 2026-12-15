@@ -1073,6 +1073,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       lessons: [],
       approvalStatus: requiresSupervisorApproval ? 'pending' : 'approved',
       submittedByUserId: requiresSupervisorApproval && user ? user.id : undefined,
+      submittedByEmail: requiresSupervisorApproval && user ? user.email : undefined,
       submittedByName: requiresSupervisorApproval && user ? `${user.firstName} ${user.lastName}`.trim() : undefined,
       submittedAt: requiresSupervisorApproval ? now : undefined
     };
@@ -1149,6 +1150,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const normalizedAudio = normalizeMediaPath(newLessonAudioUrl.trim());
     if (normalizedAudio) resolveAudioSource(normalizedAudio);
 
+    if (newLessonPdfTitle.trim() && !newLessonPdfUrl.trim()) {
+      showAlert('يرجى إدخال رابط ملف PDF لإرفاقه بالدرس', 'error');
+      return;
+    }
+
     const now = new Date().toISOString();
     const newLes: Lesson = {
       id: lessonId,
@@ -1160,6 +1166,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       thumbnail: normalizeMediaPath(newLessonThumbnail.trim()) || undefined,
       approvalStatus: requiresSupervisorApproval ? 'pending' : 'approved',
       submittedByUserId: requiresSupervisorApproval && user ? user.id : undefined,
+      submittedByEmail: requiresSupervisorApproval && user ? user.email : undefined,
       submittedByName: requiresSupervisorApproval && user ? `${user.firstName} ${user.lastName}`.trim() : undefined,
       submittedAt: requiresSupervisorApproval ? now : undefined,
       sections: [
@@ -1170,12 +1177,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           type: 'text'
         }
       ],
-      pdfs: (newLessonPdfTitle.trim() || newLessonPdfUrl.trim()) ? [
+      pdfs: newLessonPdfUrl.trim() ? [
         {
           id: `pdf-${Date.now()}`,
           lessonId,
           title: newLessonPdfTitle.trim() || 'مطبوعة الدرس (PDF)',
-          fileUrl: normalizeMediaPath(newLessonPdfUrl.trim()) || 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'
+          fileUrl: normalizeMediaPath(newLessonPdfUrl.trim())
         }
       ] : [],
       videos: (newLessonVideoTitle.trim() || newLessonVideoUrl.trim()) ? [
@@ -1285,6 +1292,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Save Lesson Edit
   const handleSaveLessonEdit = async () => {
     if (!editingLesson || !editLessonTitle.trim()) return;
+    if (editLessonPdfTitle.trim() && !editLessonPdfUrl.trim() && (editingLesson.pdfs?.length || 0) === 0) {
+      showAlert('يرجى إدخال رابط ملف PDF لإرفاقه بالدرس', 'error');
+      return;
+    }
 
     const existingIds = getAllExistingLessonIds(editingLesson.id);
     const cleanedSlug = sanitizeCustomSlug(editLessonSlug);
