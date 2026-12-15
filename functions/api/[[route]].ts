@@ -106,16 +106,28 @@ function hasAnyStaffPermission(u: User | null | undefined, allowedPerms: string[
   return allowedPerms.some((p) => roles.includes(p));
 }
 
+function isSubmittedByAuthUser(
+  item: { submittedByUserId?: string; submittedByEmail?: string },
+  authUser?: User | null
+): boolean {
+  if (!authUser) return false;
+  if (item.submittedByUserId && item.submittedByUserId === authUser.id) return true;
+  if (item.submittedByEmail && authUser.email && item.submittedByEmail.toLowerCase() === authUser.email.toLowerCase()) {
+    return true;
+  }
+  return false;
+}
+
 function filterVisibleSemesters(all: Semester[], authUser?: User | null): Semester[] {
   if (authUser && isSupervisorUser(authUser)) return all;
   return all.map((sem) => ({
     ...sem,
     subjects: (sem.subjects || [])
-      .filter((sub) => sub.approvalStatus !== 'pending' || (authUser && sub.submittedByUserId === authUser.id))
+      .filter((sub) => sub.approvalStatus !== 'pending' || isSubmittedByAuthUser(sub, authUser))
       .map((sub) => ({
         ...sub,
         lessons: (sub.lessons || []).filter(
-          (les) => les.approvalStatus !== 'pending' || (authUser && les.submittedByUserId === authUser.id)
+          (les) => les.approvalStatus !== 'pending' || isSubmittedByAuthUser(les, authUser)
         ),
       })),
   }));
@@ -137,7 +149,7 @@ function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authU
   }
 
   const now = new Date().toISOString();
-  const requiresApproval = authUser.publishMode === 'requires_approval';
+  const requiresApproval = normalizePublishMode(authUser.publishMode) === 'requires_approval';
   const canEditExisting = hasAnyStaffPermission(authUser, ['edit_curriculum']);
   const submitterName = `${authUser.firstName} ${authUser.lastName}`.trim();
 
@@ -165,6 +177,7 @@ function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authU
             ...les,
             approvalStatus: existingLes.approvalStatus,
             submittedByUserId: existingLes.submittedByUserId,
+            submittedByEmail: existingLes.submittedByEmail,
             submittedByName: existingLes.submittedByName,
             submittedAt: existingLes.submittedAt,
           };
@@ -174,6 +187,7 @@ function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authU
               ...les,
               approvalStatus: 'pending',
               submittedByUserId: authUser.id,
+              submittedByEmail: authUser.email,
               submittedByName: submitterName,
               submittedAt: now,
             }
@@ -185,7 +199,7 @@ function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authU
         const incLessonIds = new Set(processedLessons.map((l) => l.id));
         for (const oldLes of existingSub.lessons || []) {
           if (!incLessonIds.has(oldLes.id)) {
-            const isOthersPending = oldLes.approvalStatus === 'pending' && oldLes.submittedByUserId !== authUser.id;
+            const isOthersPending = oldLes.approvalStatus === 'pending' && !isSubmittedByAuthUser(oldLes, authUser);
             if (isOthersPending || !canEditExisting) {
               processedLessons.push(oldLes);
             }
@@ -195,6 +209,7 @@ function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authU
           ...sub,
           approvalStatus: existingSub.approvalStatus,
           submittedByUserId: existingSub.submittedByUserId,
+          submittedByEmail: existingSub.submittedByEmail,
           submittedByName: existingSub.submittedByName,
           submittedAt: existingSub.submittedAt,
           lessons: processedLessons,
@@ -206,6 +221,7 @@ function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authU
             ...l,
             approvalStatus: 'pending' as const,
             submittedByUserId: authUser.id,
+            submittedByEmail: authUser.email,
             submittedByName: submitterName,
             submittedAt: now,
           }))
@@ -216,6 +232,7 @@ function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authU
             ...sub,
             approvalStatus: 'pending',
             submittedByUserId: authUser.id,
+            submittedByEmail: authUser.email,
             submittedByName: submitterName,
             submittedAt: now,
             lessons: finalNewSubLessons,
@@ -227,7 +244,7 @@ function mergeSemestersWithRBAC(current: Semester[], incoming: Semester[], authU
     if (curSem) {
       for (const oldSub of curSem.subjects || []) {
         if (!incSubIds.has(oldSub.id)) {
-          const isOthersPending = oldSub.approvalStatus === 'pending' && oldSub.submittedByUserId !== authUser.id;
+          const isOthersPending = oldSub.approvalStatus === 'pending' && !isSubmittedByAuthUser(oldSub, authUser);
           if (isOthersPending || !canEditExisting) {
             processedSubjects.push(oldSub);
           }
