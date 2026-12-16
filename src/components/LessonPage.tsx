@@ -995,9 +995,13 @@ export const LessonPage: React.FC<LessonPageProps> = ({
   const prevLesson = currentIndex > 0 ? currentSubject.lessons[currentIndex - 1] : null;
   const nextLesson = currentIndex < currentSubject.lessons.length - 1 ? currentSubject.lessons[currentIndex + 1] : null;
 
-  // Record lesson visit in user/guest progress
+  // Record lesson visit in user/guest progress (strictly once per lesson visit)
+  const lastRecordedVisitRef = React.useRef<string>('');
   useEffect(() => {
     if (currentLesson?.id && currentSubject?.id) {
+      const visitKey = `${currentLesson.id}::${currentSubject.id}`;
+      if (lastRecordedVisitRef.current === visitKey) return;
+      lastRecordedVisitRef.current = visitKey;
       recordLessonVisited(currentLesson.id, currentSubject.id);
     }
   }, [currentLesson?.id, currentSubject?.id, recordLessonVisited]);

@@ -144,7 +144,7 @@ const MainApp: React.FC = () => {
   // Refs to avoid stale closures during sequential updates and initial async fetches
   const semestersRef = useRef<Semester[]>(semesters);
   semestersRef.current = semesters;
-  const hasLocalCurriculumMutationRef = useRef(false);
+  const localMutationCountRef = useRef(0);
   const initialRouteResolvedRef = useRef(false);
   const currentViewRef = useRef(currentView);
   currentViewRef.current = currentView;
@@ -156,7 +156,7 @@ const MainApp: React.FC = () => {
     if (authToken) {
       headers['Authorization'] = `Bearer ${authToken}`;
     }
-    const mutationCountAtStart = hasLocalCurriculumMutationRef.current;
+    const mutationCountAtStart = localMutationCountRef.current;
 
     fetch('/api/semesters', { headers })
       .then(res => {
@@ -165,22 +165,22 @@ const MainApp: React.FC = () => {
       })
       .then(data => {
         if (cancelled) return;
-        if (hasLocalCurriculumMutationRef.current && !mutationCountAtStart) return;
+        if (localMutationCountRef.current !== mutationCountAtStart) return;
         if (data.semesters && data.semesters.length > 0) {
           semestersRef.current = data.semesters;
-          if (!hasLocalCurriculumMutationRef.current) {
+          if (localMutationCountRef.current === 0) {
             initialRouteResolvedRef.current = false;
           }
           setSemesters(data.semesters);
         }
       })
       .catch(() => {
-        if (cancelled || hasLocalCurriculumMutationRef.current) return;
+        if (cancelled || localMutationCountRef.current !== mutationCountAtStart) return;
         // Fallback for static hosts (Cloudflare Pages, Netlify)
         fetch('/data/curriculum.json')
           .then(res => res.json())
           .then(data => {
-            if (!cancelled && !hasLocalCurriculumMutationRef.current && Array.isArray(data) && data.length > 0) {
+            if (!cancelled && localMutationCountRef.current === mutationCountAtStart && Array.isArray(data) && data.length > 0) {
               semestersRef.current = data;
               setSemesters(data);
             }
@@ -263,7 +263,7 @@ const MainApp: React.FC = () => {
 
   // Update Semesters Handler (for admin / supervisor) - Saves to Cloudflare D1 / Local Server + local backup
   const handleUpdateSemesters = async (newSemesters: Semester[]): Promise<any> => {
-    hasLocalCurriculumMutationRef.current = true;
+    localMutationCountRef.current += 1;
     const latestSemesters = semestersRef.current;
     let fullSemesters = newSemesters;
     if (newSemesters.length < 4) {
@@ -366,7 +366,7 @@ const MainApp: React.FC = () => {
       })
     }));
 
-    hasLocalCurriculumMutationRef.current = true;
+    localMutationCountRef.current += 1;
     semestersRef.current = updatedSemesters;
     setSemesters(updatedSemesters);
     try {

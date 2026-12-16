@@ -92,7 +92,7 @@ export const LessonModal: React.FC<LessonModalProps> = ({
       });
       setOpenSections(initial);
     }
-  }, [lesson]);
+  }, [lesson?.id]);
 
   // Fetch comments & AI pre-population
   useEffect(() => {
@@ -112,7 +112,7 @@ export const LessonModal: React.FC<LessonModalProps> = ({
         text: `السلام عليكم ورحمة الله وبركاته، مرحباً بك يا ${user?.firstName || 'طالب العلم'}. أنا المساعد الأكاديمي الذكي المخصص لدرس "${lesson.title}". يمكنك سؤالي عن التأصيل الفقهي، أو القواعد الأصولية، أو الربط بالخوارزميات والذكاء الاصطناعي.`
       }
     ]);
-  }, [lesson, user]);
+  }, [lesson?.id, user?.firstName]);
 
   if (!lesson || !subject) return null;
 

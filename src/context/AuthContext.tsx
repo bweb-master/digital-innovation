@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { User, UserRole, StudentProgress, GuestProfile } from '../types';
 import { isRootSupervisorEmail } from '../utils/passwordCrypto';
 
@@ -163,6 +163,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProgress, setUserProgress] = useState<StudentProgress | null>(null);
   const [guestProgress, setGuestProgress] = useState<StudentProgress>(() => loadGuestProgress());
   const [guestProfile, setGuestProfile] = useState<GuestProfile>(() => loadGuestProfile());
+
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
+  const lastTrackedVisitRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
   const getAuthHeaders = useCallback((): Record<string, string> => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -524,9 +528,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
-  const recordLessonVisited = async (lessonId: string, subjectId?: string) => {
+  const recordLessonVisited = useCallback(async (lessonId: string, subjectId?: string) => {
     if (!lessonId) return;
-    if (!user) {
+    const activeUser = userRef.current;
+    const visitKey = `${activeUser?.id || 'guest'}:${lessonId}:${subjectId || ''}`;
+    const nowMs = Date.now();
+    if (lastTrackedVisitRef.current.key === visitKey && nowMs - lastTrackedVisitRef.current.ts < 5000) {
+      return;
+    }
+    lastTrackedVisitRef.current = { key: visitKey, ts: nowMs };
+
+    if (!activeUser) {
       setGuestProgress(prev => {
         const curVisited = Array.isArray(prev.visitedLessonIds) ? prev.visitedLessonIds : [];
         const alreadyVisited = curVisited.includes(lessonId);
@@ -547,21 +559,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setUserProgress(prev => {
-      const current = prev || {
-        userId: user.id,
+      if (prev) {
+        const curVisited = Array.isArray(prev.visitedLessonIds) ? prev.visitedLessonIds : [];
+        const alreadyVisited = curVisited.includes(lessonId);
+        if (alreadyVisited && prev.lastLessonId === lessonId && (!subjectId || prev.lastSubjectId === subjectId)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          visitedLessonIds: alreadyVisited ? curVisited : [...curVisited, lessonId],
+          lastLessonId: lessonId,
+          lastSubjectId: subjectId || prev.lastSubjectId,
+          updatedAt: new Date().toISOString()
+        };
+      }
+      return {
+        userId: activeUser.id,
         completedLessonIds: [],
-        visitedLessonIds: [],
+        visitedLessonIds: [lessonId],
         quizScores: {},
         downloadedPdfs: [],
-        updatedAt: new Date().toISOString()
-      };
-      const curVisited = Array.isArray(current.visitedLessonIds) ? current.visitedLessonIds : [];
-      const updatedVisited = curVisited.includes(lessonId) ? curVisited : [...curVisited, lessonId];
-      return {
-        ...current,
-        visitedLessonIds: updatedVisited,
         lastLessonId: lessonId,
-        lastSubjectId: subjectId || current.lastSubjectId,
+        lastSubjectId: subjectId,
         updatedAt: new Date().toISOString()
       };
     });
@@ -577,11 +596,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.progress) setUserProgress(data.progress);
       }
     } catch {}
-  };
+  }, [getAuthHeaders]);
 
-  const recordPdfOpened = async (pdfId: string) => {
+  const recordPdfOpened = useCallback(async (pdfId: string) => {
     if (!pdfId) return;
-    if (!user) {
+    const activeUser = userRef.current;
+    if (!activeUser) {
       setGuestProgress(prev => {
         if (prev.downloadedPdfs.includes(pdfId)) return prev;
         const next: StudentProgress = {
@@ -597,7 +617,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setUserProgress(prev => {
       const current = prev || {
-        userId: user.id,
+        userId: activeUser.id,
         completedLessonIds: [],
         quizScores: {},
         downloadedPdfs: [],
@@ -622,11 +642,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.progress) setUserProgress(data.progress);
       }
     } catch {}
-  };
+  }, [getAuthHeaders]);
 
-  const toggleBookmarkLesson = async (lessonId: string) => {
+  const toggleBookmarkLesson = useCallback(async (lessonId: string) => {
     if (!lessonId) return;
-    if (!user) {
+    const activeUser = userRef.current;
+    if (!activeUser) {
       setGuestProgress(prev => {
         const list = Array.isArray(prev.bookmarkedLessonIds) ? prev.bookmarkedLessonIds : [];
         const exists = list.includes(lessonId);
@@ -643,7 +664,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setUserProgress(prev => {
       const current = prev || {
-        userId: user.id,
+        userId: activeUser.id,
         completedLessonIds: [],
         visitedLessonIds: [],
         quizScores: {},
@@ -670,11 +691,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.progress) setUserProgress(data.progress);
       }
     } catch {}
-  };
+  }, [getAuthHeaders]);
 
-  const toggleBookmarkPdf = async (pdfId: string) => {
+  const toggleBookmarkPdf = useCallback(async (pdfId: string) => {
     if (!pdfId) return;
-    if (!user) {
+    const activeUser = userRef.current;
+    if (!activeUser) {
       setGuestProgress(prev => {
         const list = Array.isArray(prev.bookmarkedPdfIds) ? prev.bookmarkedPdfIds : [];
         const exists = list.includes(pdfId);
@@ -691,7 +713,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setUserProgress(prev => {
       const current = prev || {
-        userId: user.id,
+        userId: activeUser.id,
         completedLessonIds: [],
         visitedLessonIds: [],
         quizScores: {},
@@ -718,13 +740,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.progress) setUserProgress(data.progress);
       }
     } catch {}
-  };
+  }, [getAuthHeaders]);
 
-  const saveLessonNote = async (lessonId: string, text: string) => {
+  const saveLessonNote = useCallback(async (lessonId: string, text: string) => {
     if (!lessonId) return;
+    const activeUser = userRef.current;
     const now = new Date().toISOString();
     const cleaned = text.trim();
-    if (!user) {
+    if (!activeUser) {
       setGuestProgress(prev => {
         const notes = { ...(prev.lessonNotes || {}) };
         if (cleaned) {
@@ -745,7 +768,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setUserProgress(prev => {
       const current = prev || {
-        userId: user.id,
+        userId: activeUser.id,
         completedLessonIds: [],
         visitedLessonIds: [],
         quizScores: {},
@@ -772,7 +795,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.progress) setUserProgress(data.progress);
       }
     } catch {}
-  };
+  }, [getAuthHeaders]);
 
   const saveMediaPosition = useCallback((type: 'audio' | 'video', mediaId: string, seconds: number) => {
     if (!mediaId || !Number.isFinite(seconds) || seconds < 0) return;
